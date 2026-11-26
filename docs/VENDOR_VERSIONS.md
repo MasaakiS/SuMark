@@ -7,7 +7,7 @@
 
 | Library | Version | Type | Source | Notes |
 |---------|---------|------|--------|-------|
-| marked | 18.0.2 | Markdown Parser | CDN (jsdelivr) | HTML generation from Markdown |
+| marked | 15.0.12 | Markdown Parser | CDN (jsdelivr) | HTML generation from Markdown |
 | highlight.js | 11.11.1 | Syntax Highlighter | CDN (jsdelivr) | Code block syntax highlighting |
 | DOMPurify | 3.4.1 | HTML Sanitizer | CDN (jsdelivr) | Security-focused HTML sanitization; includes XSS hardening |
 | Mermaid | 11.16.1 | Diagram Engine | npm package | Fixes [GHSA-3rrr-jr9j-h3q3](https://github.com/advisories/GHSA-3rrr-jr9j-h3q3), [GHSA-87f9-hvmw-gh4p](https://github.com/advisories/GHSA-87f9-hvmw-gh4p), [GHSA-xcj9-5m2h-648r](https://github.com/advisories/GHSA-xcj9-5m2h-648r), and [GHSA-6x64-9x62-f2gx](https://github.com/advisories/GHSA-6x64-9x62-f2gx) |
@@ -22,7 +22,7 @@ The bundled Mermaid and KaTeX versions were updated on 2026-11-07 to fixed relea
 ## Version Changes from Previous Release
 
 ### Previous Versions (v0.9.4)
-- marked: 11.1.1 → 18.0.2 (major bump) ⬆️
+- marked: 11.1.1 → 15.0.12 (major bump) ⬆️
 - highlight.js: 11.9.0 → 11.11.1 (patch bump) ⬆️
 - DOMPurify: 3.0.6 → 3.4.1 (minor bump) ⬆️
 - Mermaid: 10.9.5 → 11.14.0 (major bump) ⬆️
@@ -31,7 +31,7 @@ The bundled Mermaid and KaTeX versions were updated on 2026-11-07 to fixed relea
 - turndown-plugin-gfm: 1.0.2 (no change) ✓
 
 ### Impact Assessment
-- ✅ Marked 18.x: Enhanced CommonMark compliance, better security defaults
+- ✅ Marked 15.x: Enhanced CommonMark compliance, better security defaults
 - ✅ highlight.js 11.11.1: Rust grammar regression fixes
 - ✅ DOMPurify 3.4.1: Strengthened XSS testing harness, regression fixes
 - ✅ Mermaid 11.16.1: Security fixes for prototype pollution and CSS injection advisories
@@ -44,7 +44,7 @@ The bundled Mermaid and KaTeX versions were updated on 2026-11-07 to fixed relea
 src/vendor/
 ├── atom-one-light.min.css        (syntax highlighting theme)
 ├── highlight.min.js              (highlight.js 11.11.1)
-├── marked.min.js                 (marked 18.0.2)
+├── marked.min.js                 (marked 15.0.12)
 ├── mermaid.min.js                (mermaid 11.16.1)
 ├── purify.min.js                 (DOMPurify 3.4.1)
 ├── turndown.js                   (Turndown 7.2.4)

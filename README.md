@@ -263,12 +263,14 @@ MIT
 ## 開発者向け情報
 
 ### 使用技術
-- **Tauri 1.6**: デスクトップアプリフレームワーク
+- **Tauri 2.11.6**: デスクトップアプリフレームワーク
 - **Rust + chrono**: バックエンド（日付/時刻コマンド）
-- **Marked.js 11.1.1**: Markdown → HTML 変換
-- **Turndown.js 7.2.0 + GFM Plugin**: HTML → Markdown 変換
-- **Highlight.js 11.9.0**: コードシンタックスハイライト
-- **Mermaid.js 10**: 図表レンダリング（フローチャート、シーケンス図など）
+- **Marked.js 15.0.12**: Markdown → HTML 変換
+- **Turndown.js 7.2.4 + GFM Plugin 1.0.2**: HTML → Markdown 変換
+- **Highlight.js 11.11.1**: コードシンタックスハイライト
+- **Mermaid.js 11.16.1**: 図表レンダリング（フローチャート、シーケンス図など）
+- **KaTeX 0.18.2**: 数式レンダリング
+- **DOMPurify 3.4.1**: HTML / SVG サニタイズ（XSS 対策）
 
 ### 再発防止の方針
 
