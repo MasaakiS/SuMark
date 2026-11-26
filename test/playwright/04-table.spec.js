@@ -27,6 +27,44 @@ test.describe('テーブル操作テスト', () => {
             const colCount = await app.helpers.getTableColumnCount();
             expect(colCount).toBe(3);
         });
+
+        test('HTMLテーブルを先頭に貼り付けると編集用段落が先頭に残る', async ({ app }) => {
+            const pasted = await app.page.evaluate(() => {
+                const clipboardData = {
+                    getData: type => type === 'text/html'
+                        ? '<table><tr><td>貼り付け表</td></tr></table>'
+                        : '',
+                };
+                const event = new Event('paste', { bubbles: true, cancelable: true });
+                Object.defineProperty(event, 'clipboardData', { value: clipboardData });
+                document.getElementById('editor').dispatchEvent(event);
+                return event.defaultPrevented;
+            });
+
+            expect(pasted).toBe(true);
+            const firstChild = app.page.locator('#editor').locator(':scope > *').first();
+            await expect(firstChild).toHaveJSProperty('tagName', 'P');
+            await expect(firstChild).toHaveJSProperty('innerHTML', '<br>');
+            await expect(app.page.locator('#editor > table')).toHaveCount(1);
+        });
+
+        test('TSVを先頭に貼り付けると編集用段落が先頭に残る', async ({ app }) => {
+            const pasted = await app.page.evaluate(() => {
+                const clipboardData = {
+                    getData: type => type === 'text/plain' ? '列1\t列2\n値1\t値2' : '',
+                };
+                const event = new Event('paste', { bubbles: true, cancelable: true });
+                Object.defineProperty(event, 'clipboardData', { value: clipboardData });
+                document.getElementById('editor').dispatchEvent(event);
+                return event.defaultPrevented;
+            });
+
+            expect(pasted).toBe(true);
+            const firstChild = app.page.locator('#editor').locator(':scope > *').first();
+            await expect(firstChild).toHaveJSProperty('tagName', 'P');
+            await expect(firstChild).toHaveJSProperty('innerHTML', '<br>');
+            await expect(app.page.locator('#editor > table')).toHaveCount(1);
+        });
     });
 
     test.describe('テーブル編集', () => {

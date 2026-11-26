@@ -1255,6 +1255,9 @@ async function handlePaste(e) {
             } else {
                 document.execCommand('insertHTML', false, table + '<p><br></p>');
             }
+            if (editor.firstElementChild?.tagName === 'TABLE') {
+                ensureEditableStart();
+            }
             markModified();
             return;
         }
@@ -1274,6 +1277,9 @@ async function handlePaste(e) {
             showWarn('表セル内では入れ子表を防ぐため、外側の表の直後に貼り付けました。\n(Windows/Linux) Ctrl+Shift+V または (macOS) Cmd+Shift+V でテキストとして貼り付けられます。');
         } else {
             document.execCommand('insertHTML', false, table + '<p><br></p>');
+        }
+        if (editor.firstElementChild?.tagName === 'TABLE') {
+            ensureEditableStart();
         }
         markModified();
         return;
