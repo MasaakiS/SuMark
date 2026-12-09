@@ -1,0 +1,97 @@
+name: Windows E2E (SuMark.exe + WebView2)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  CI_NODE_VERSION: 24.22.1
+  CI_NPM_VERSION: 11.16.0
+
+jobs:
+  windows_selftest:
+    runs-on: windows-latest
+    name: Windows Real App Self-Test (SuMark.exe + WebView2)
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.CI_NODE_VERSION }}
+
+      - name: Pin npm version and verify supply-chain config
+        shell: bash
+        run: |
+          npm install -g npm@${CI_NPM_VERSION}
+          npm --version
+          npm --version | grep '^11\.'
+          npm config get min-release-age
+          npm config get min-release-age | grep '^7$'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Run CSS-JS lint
+        run: npm run test:lint
+
+      - name: Build SuMark.exe (Windows, no bundle)
+        shell: bash
+        run: npx tauri build --target x86_64-pc-windows-msvc --no-bundle
+
+      - name: Run Windows self-test (SuMark.exe + WebView2)
+        shell: bash
+        env:
+          SUMARK_SELFTEST_REPORT_OUT: test/selftest-report-windows.json
+          SUMARK_SELFTEST_TIMEOUT_MS: 60000
+        run: npm run test:tauri
+
+      - name: Upload self-test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-selftest-report
+          path: test/selftest-report-windows.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Package tested SuMark.exe for manual verification
+        if: success()
+        shell: pwsh
+        run: |
+          $exe = "src-tauri/target/x86_64-pc-windows-msvc/release/SuMark.exe"
+          if (Test-Path $exe) {
+            Compress-Archive -Path $exe -DestinationPath "SuMark-windows-tested.zip" -Force
+          } else {
+            Write-Host "SuMark.exe not found at $exe"
+            Exit 1
+          }
+
+      - name: Upload tested Windows binary
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sumark-windows-tested
+          path: SuMark-windows-tested.zip
+          retention-days: 7

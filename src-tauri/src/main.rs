@@ -12,6 +12,16 @@ use tauri::{Emitter, Manager};
 /// Files passed via command-line arguments (e.g. drag-onto-icon, "Open with")
 struct InitialFiles(Mutex<Vec<String>>);
 
+/// Configuration passed via environment variables when running automated self-tests
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SelfTestConfig {
+    enabled: bool,
+    report_path: String,
+    work_dir: String,
+    initial_file: Option<String>,
+}
+
 static CLOSE_ALLOWED: AtomicBool = AtomicBool::new(false);
 
 // 現在の日付を返すコマンド
@@ -116,6 +126,56 @@ fn exit_app(app_handle: tauri::AppHandle) {
     app_handle.exit(0);
 }
 
+/// Returns self-test configuration only when SUMARK_SELFTEST=1 is set.
+#[tauri::command]
+fn get_selftest_config() -> Option<SelfTestConfig> {
+    if std::env::var("SUMARK_SELFTEST").ok().as_deref() != Some("1") {
+        return None;
+    }
+
+    let report_path = std::env::var("SUMARK_SELFTEST_REPORT").unwrap_or_default();
+    let work_dir = std::env::var("SUMARK_SELFTEST_DIR").unwrap_or_default();
+    let initial_file = std::env::var("SUMARK_SELFTEST_INITIAL_FILE")
+        .ok()
+        .filter(|s| !s.is_empty());
+
+    Some(SelfTestConfig {
+        enabled: true,
+        report_path,
+        work_dir,
+        initial_file,
+    })
+}
+
+/// Writes the JSON self-test report and terminates the app with the given exit code.
+/// Only active when SUMARK_SELFTEST=1 is set.
+#[tauri::command]
+fn finish_selftest(
+    app_handle: tauri::AppHandle,
+    report_json: String,
+    exit_code: i32,
+) -> Result<(), String> {
+    if std::env::var("SUMARK_SELFTEST").ok().as_deref() != Some("1") {
+        return Err("Self-test mode is not enabled".to_string());
+    }
+
+    let report_path = std::env::var("SUMARK_SELFTEST_REPORT")
+        .map_err(|_| "SUMARK_SELFTEST_REPORT is not set".to_string())?;
+    let path = std::path::Path::new(&report_path);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create report directory: {}", e))?;
+        }
+    }
+    std::fs::write(path, report_json)
+        .map_err(|e| format!("Failed to write self-test report: {}", e))?;
+
+    CLOSE_ALLOWED.store(true, Ordering::SeqCst);
+    app_handle.exit(exit_code);
+    Ok(())
+}
+
 fn main() {
     // Collect file paths from command-line arguments (skip argv[0] = program name,
     // and any flags starting with '-').  These are opened by the frontend after init.
@@ -137,7 +197,9 @@ fn main() {
             copy_image_to_clipboard,
             allow_close,
             exit_app,
-            get_initial_files
+            get_initial_files,
+            get_selftest_config,
+            finish_selftest
         ])
         .on_window_event(|window, event| {
             // アプリXボタン: 常に防いで JS に委譲

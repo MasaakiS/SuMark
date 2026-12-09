@@ -381,6 +381,13 @@ function init() {
     // 初期状態を反映
     updateWordCount();
     editor.focus();
+
+    // Tauri セルフテストモード（SUMARK_SELFTEST=1 起動時のみ実行）
+    if (window.__TAURI__ && typeof window.runTauriSelfTestIfEnabled === 'function') {
+        setTimeout(() => {
+            window.runTauriSelfTestIfEnabled();
+        }, 300);
+    }
 }
 
 // configureTurndown(), getMarkdown(), preprocessNotionMarkdown(), _normalizeNotionTable(), setMarkdown() → modules/markdown.js に移動済み

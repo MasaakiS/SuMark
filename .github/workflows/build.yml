@@ -339,6 +339,15 @@ jobs:
         run: |
           npx tauri build --target x86_64-pc-windows-msvc --no-bundle
 
+      - name: Run Windows self-test (SuMark.exe + WebView2)
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        env:
+          SUMARK_SELFTEST_REPORT_OUT: test/selftest-report-windows.json
+          SUMARK_SELFTEST_TIMEOUT_MS: 60000
+        run: |
+          npm run test:tauri
+
       - name: Create portable zip (Windows)
         if: matrix.platform == 'windows-latest'
         shell: pwsh
