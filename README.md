@@ -153,15 +153,17 @@ Tauriベースのデスクトップ向けWYSIWYG Markdownエディターです�
 ### 必要な環境
 
 1. **Rust** (1.77.2 以上 / 最新安定版推奨)
-   ```bash
-   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-   ```
+   - macOS / Linux（WSL 含む）:
+     ```bash
+     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+     ```
+   - Windows: [rustup 公式サイト](https://rustup.rs/) から `rustup-init.exe` をダウンロードして実行
 
 2. **Node.js** (22 LTS 以上 / 24 推奨)
    - [公式サイト](https://nodejs.org/)からダウンロード
    - ※ Node.js 16 / 18 / 20 などサポート終了（EOL）バージョンは対象外です
 
-3. **Tauri CLI** (プロジェクトにインストール済み)
+3. **Tauri CLI**（`npm ci` で自動インストールされるため、事前の個別インストールは不要）
 
 ### インストール
 
