@@ -341,6 +341,27 @@ function init() {
     setupImageMutationObserver(); // エディタに追加された新規画像を監視
     // setupTabKeyboardShortcuts() は呼ばない（N/W は main.js handleKeyDown で処理済み）
     setupZoomKeyboardShortcuts();
+    if (typeof initRecentFiles === 'function') {
+        initRecentFiles();
+    }
+    if (typeof initExternalChangeWatcher === 'function') {
+        initExternalChangeWatcher();
+    }
+    if (typeof initSessionRecovery === 'function') {
+        initSessionRecovery();
+    }
+    if (typeof initOutlineSidebar === 'function') {
+        initOutlineSidebar();
+    }
+    if (typeof initSlashCommand === 'function') {
+        initSlashCommand();
+    }
+    if (typeof initSourceMode === 'function') {
+        initSourceMode();
+    }
+    if (typeof initThemeManager === 'function') {
+        initThemeManager();
+    }
 
     // Mermaidを初期化（defer読込で遅延する可能性あり）
     try {
@@ -357,10 +378,25 @@ function init() {
     // 初期タブを作成
     createTab(null, '無題', '<p><br></p>');
 
-    // 起動引数で渡されたファイルを開く（アプリアイコンへのドロップ/「このアプリで開く」）
-    if (window.__TAURI__) {
-        (async () => {
-            try {
+    // 前回セッション復元 → 起動引数ファイルオープンの順に実行
+    (async () => {
+        try {
+            let skipSessionRestore = false;
+            if (window.__TAURI__) {
+                try {
+                    const selfTestCfg = await invoke('get_selftest_config');
+                    if (selfTestCfg && selfTestCfg.enabled) {
+                        skipSessionRestore = true;
+                    }
+                } catch (_) { /* ignore */ }
+            }
+
+            if (!skipSessionRestore && typeof restoreSessionOnStartup === 'function') {
+                await restoreSessionOnStartup();
+            }
+
+            // 起動引数で渡されたファイルを開く（アプリアイコンへのドロップ/「このアプリで開く」）
+            if (window.__TAURI__) {
                 const initialFiles = await invoke('get_initial_files');
                 if (initialFiles && initialFiles.length > 0) {
                     for (const filePath of initialFiles) {
@@ -372,11 +408,11 @@ function init() {
                         }
                     }
                 }
-            } catch (err) {
-                console.warn('[INIT] Could not retrieve initial files:', err);
             }
-        })();
-    }
+        } catch (err) {
+            console.warn('[INIT] Startup session/initial-files handling failed:', err);
+        }
+    })();
 
     // 初期状態を反映
     updateWordCount();
@@ -412,6 +448,23 @@ function ensureEditableStart() {
     }
 }
 
+// エディタ末尾が編集可能要素になるよう補正（コードブロック・表・引用・トグル・水平線・非編集ブロック直下に書けるようにする）
+function ensureEditableEnd() {
+    if (!editor || editor.children.length === 0) {
+        return;
+    }
+
+    const lastChild = editor.lastElementChild;
+    const trailingBlockElements = ['PRE', 'TABLE', 'BLOCKQUOTE', 'DETAILS', 'HR'];
+    const isNonEditableTail = lastChild && lastChild.getAttribute('contenteditable') === 'false';
+
+    if (lastChild && (trailingBlockElements.includes(lastChild.tagName) || isNonEditableTail)) {
+        const p = document.createElement('p');
+        p.innerHTML = '<br>';
+        editor.appendChild(p);
+    }
+}
+
 // updateLineNumbers(), updateAllLineNumbers(), debouncedHighlightCodeAtCursor() は src/codeHighlight.js に移動済み
 
 // isOnEmptyTrailingLine(), removeTrailingEmptyLines() は src/nodeUtils.js に移動済み
@@ -428,6 +481,26 @@ function setupEventListeners() {
     editor.addEventListener('beforeinput', handleBeforeInput, true);
     editor.addEventListener('keydown', handleKeyDown, true);
     editor.addEventListener('paste', handlePaste);
+
+    // コードブロック等の末尾要素の下側余白をクリックしたとき、末尾の編集用段落へカーソルを置く
+    const editorContainer = editor.parentElement;
+    if (editorContainer) {
+        editorContainer.addEventListener('click', (e) => {
+            if (typeof isSourceModeActive === 'function' && isSourceModeActive()) return;
+            if (e.target !== editor && e.target !== editorContainer) return;
+            const lastChild = editor.lastElementChild;
+            if (!lastChild) return;
+            const rect = lastChild.getBoundingClientRect();
+            if (e.clientY >= rect.bottom) {
+                ensureEditableEnd();
+                const tail = editor.lastElementChild;
+                if (tail && tail.tagName === 'P') {
+                    setCursorToEnd(tail);
+                    editor.focus();
+                }
+            }
+        });
+    }
     editor.addEventListener('compositionstart', () => { 
         console.log('[DEBUG] IME composition started');
         isComposing = true; 
@@ -684,9 +757,10 @@ function setupEventListeners() {
 
     // ツールバーボタン
     const buttons = [
-        { id: 'newBtn',       handler: newFile },
-        { id: 'openBtn',      handler: openFile },
-        { id: 'saveBtn',      handler: saveFile },
+        { id: 'newBtn',         handler: newFile },
+        { id: 'openBtn',        handler: openFile },
+        { id: 'recentFilesBtn', handler: showQuickOpenDialog },
+        { id: 'saveBtn',        handler: saveFile },
         { id: 'saveAsBtn',    handler: saveAsFile },
         { id: 'pdfBtn',       handler: exportPDF },
         { id: 'undoBtn',      handler: performUndo },
@@ -706,15 +780,20 @@ function setupEventListeners() {
         { id: 'olBtn',        handler: insertOrderedList },
         { id: 'taskBtn',      handler: insertTaskList },
         { id: 'tableBtn',     handler: insertTable },
-        { id: 'codeBlockBtn', handler: insertCodeBlock },
-        { id: 'quoteBtn',     handler: applyBlockquote },
-        { id: 'toggleBtn',    handler: insertToggle },
-        { id: 'hrBtn',        handler: insertHorizontalRule },
+        { id: 'codeBlockBtn',   handler: insertCodeBlock },
+        { id: 'quoteBtn',       handler: applyBlockquote },
+        { id: 'calloutBtn',     handler: () => insertCallout('note') },
+        { id: 'toggleBtn',      handler: insertToggle },
+        { id: 'hrBtn',          handler: insertHorizontalRule },
+        { id: 'frontmatterBtn', handler: insertFrontmatter },
         { id: 'dateBtn',      handler: insertDate },
         { id: 'timeBtn',      handler: insertTime },
         { id: 'datetimeBtn',  handler: insertDateTime },
-        { id: 'tocBtn',       handler: insertTOC },
-        { id: 'emojiBtn',     handler: showEmojiPicker },
+        { id: 'tocBtn',         handler: insertTOC },
+        { id: 'outlineBtn',     handler: toggleOutlineSidebar },
+        { id: 'emojiBtn',       handler: showEmojiPicker },
+        { id: 'sourceModeBtn',  handler: toggleSourceMode },
+        { id: 'themeBtn',       handler: cycleThemeMode },
     ];
 
     buttons.forEach(({ id, handler }) => {
@@ -722,8 +801,8 @@ function setupEventListeners() {
         if (btn) {
             btn.addEventListener('click', () => {
                 handler();
-                // 検索ダイアログはモードレスなので editor.focus() を行わない
-                if (id !== 'searchBtn') {
+                // 検索ダイアログ・クイックオープン・Frontmatter・ソースモードは独自入力欄にフォーカスを残す
+                if (id !== 'searchBtn' && id !== 'replaceBtn' && id !== 'recentFilesBtn' && id !== 'frontmatterBtn' && id !== 'sourceModeBtn' && id !== 'themeBtn') {
                     editor.focus();
                 }
             });
@@ -1080,6 +1159,9 @@ function setupEventListeners() {
             });
 
             if (!hasUnsaved) {
+                if (typeof saveSessionSnapshot === 'function') {
+                    await saveSessionSnapshot();
+                }
                 await invoke('allow_close');
                 await invoke('exit_app');
                 return;
@@ -1088,9 +1170,15 @@ function setupEventListeners() {
             const unsavedTabs = getUnsavedTabs();
             const choice = await showAppCloseDialog(unsavedTabs);
             if (choice === 'save') {
+                if (typeof saveSessionSnapshot === 'function') {
+                    await saveSessionSnapshot();
+                }
                 await invoke('allow_close');
                 await invoke('exit_app');
             } else if (choice === 'discard') {
+                if (typeof saveSessionSnapshot === 'function') {
+                    await saveSessionSnapshot({ excludeUnsavedDrafts: true });
+                }
                 await invoke('allow_close');
                 await invoke('exit_app');
             }
@@ -1265,6 +1353,7 @@ async function handlePaste(e) {
             if (editor.firstElementChild?.tagName === 'TABLE') {
                 ensureEditableStart();
             }
+            ensureEditableEnd();
             markModified();
             return;
         }

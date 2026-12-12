@@ -148,6 +148,47 @@ function handleKeyDown(e) {
         return;
     }
 
+    // コードブロック内からの脱出:
+    // - Cmd/Ctrl+Enter: いつでもコードブロック直後の段落へ抜ける
+    // - ArrowDown（修飾キーなし）: 最終行にいる場合はコードブロック直後の段落へ抜ける
+    if (!isComposing && (e.key === 'ArrowDown' || (mod && e.key === 'Enter'))) {
+        const selCode = window.getSelection();
+        if (selCode && selCode.rangeCount) {
+            const codeRange = selCode.getRangeAt(0);
+            const anchorEl = codeRange.startContainer.nodeType === 1
+                ? codeRange.startContainer
+                : codeRange.startContainer.parentElement;
+            const preEl = anchorEl && anchorEl.closest ? anchorEl.closest('pre') : null;
+            if (preEl && !preEl.closest('.mermaid-container')) {
+                const codeEl = preEl.querySelector('code') || preEl;
+                let shouldExitCodeBlock = mod && e.key === 'Enter';
+
+                if (!shouldExitCodeBlock && e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                    const text = codeEl.textContent || '';
+                    const offset = getCaretCharacterOffsetWithin(codeEl);
+                    const rest = text.slice(offset);
+                    // カーソル以降に改行がない（最終行）なら脱出
+                    if (!rest.includes('\n')) {
+                        shouldExitCodeBlock = true;
+                    }
+                }
+
+                if (shouldExitCodeBlock) {
+                    e.preventDefault();
+                    let nextEl = preEl.nextElementSibling;
+                    if (!nextEl || nextEl.getAttribute('contenteditable') === 'false') {
+                        const p = document.createElement('p');
+                        p.innerHTML = '<br>';
+                        preEl.parentNode.insertBefore(p, preEl.nextSibling);
+                        nextEl = p;
+                    }
+                    setCursorTo(nextEl);
+                    return;
+                }
+            }
+        }
+    }
+
     // Cmd/Ctrl+Enter: テーブル列選択の一括入力
     if (mod && e.key === 'Enter') {
         if (hasRectTableSelection) {
@@ -460,7 +501,13 @@ function handleKeyDown(e) {
                 break;
             case 'o':
                 e.preventDefault();
-                openFile();
+                if (e.shiftKey) {
+                    if (typeof showQuickOpenDialog === 'function') {
+                        showQuickOpenDialog();
+                    }
+                } else {
+                    openFile();
+                }
                 break;
             case 's':
                 e.preventDefault();

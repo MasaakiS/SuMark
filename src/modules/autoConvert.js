@@ -379,7 +379,21 @@ function handleBlockAutoConversion() {
         return;
     }
 
-    // 引用（本文あり）: "> text"
+    // 引用ブロック内で "[!NOTE] " 等を入力した場合はコールアウトへ自動変換
+    if (block.parentElement && block.parentElement.tagName === 'BLOCKQUOTE' &&
+        !block.parentElement.hasAttribute('data-callout')) {
+        const inBqCallout = text.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s+$/i);
+        if (inBqCallout && typeof upgradeBlockquoteToCalloutIfMatched === 'function') {
+            const bq = block.parentElement;
+            if (upgradeBlockquoteToCalloutIfMatched(bq)) {
+                const bodyP = bq.querySelector('.callout-body p');
+                if (bodyP) setCursorTo(bodyP);
+                return;
+            }
+        }
+    }
+
+    // 引用（本文あり）: "> text"（"> [!NOTE] text" もコールアウトへ自動変換）
     const bqContentMatch = text.match(/^> (.+)$/);
     if (bqContentMatch) {
         const content = bqContentMatch[1];
@@ -388,7 +402,12 @@ function handleBlockAutoConversion() {
         p.textContent = content;
         bq.appendChild(p);
         block.parentNode.replaceChild(bq, block);
-        setCursorToEnd(p);
+        if (typeof upgradeBlockquoteToCalloutIfMatched === 'function' && upgradeBlockquoteToCalloutIfMatched(bq)) {
+            const bodyP = bq.querySelector('.callout-body p');
+            if (bodyP) setCursorToEnd(bodyP);
+        } else {
+            setCursorToEnd(p);
+        }
         return;
     }
     // 引用接頭辞のみ: "> "

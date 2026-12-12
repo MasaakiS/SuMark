@@ -237,6 +237,8 @@ function ensureToggleContentEditable(contentDiv) {
  */
 function setupToggleBlocks() {
     editor.querySelectorAll('details').forEach(details => {
+        // YAML Frontmatter ブロックはトグル対象外
+        if (details.classList.contains('frontmatter-block')) return;
         // エディタで編集可能な状態に details をオープン
         details.setAttribute('open', '');
         // summary が編集可能であることを確認

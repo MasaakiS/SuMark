@@ -61,11 +61,25 @@ function switchTab(id) {
     beginProgrammaticEditorUpdate();
 
     try {
+        // ソースモード中の編集内容を切替前に同期
+        if (typeof syncSourceModeToWysiwygIfNeeded === 'function') {
+            syncSourceModeToWysiwygIfNeeded();
+        }
+
         // 現在のタブの状態を保存
         const current = getActiveTab();
         if (current) {
+            // Frontmatter textarea の現在値を属性・textContent へ同期してから innerHTML を退避
+            editor.querySelectorAll('details.frontmatter-block .frontmatter-textarea').forEach(ta => {
+                ta.textContent = ta.value;
+                const fm = ta.closest('details.frontmatter-block');
+                if (fm) fm.setAttribute('data-frontmatter-raw', ta.value);
+            });
             current.content = editor.innerHTML;
             current.scrollTop = editor.parentElement.scrollTop;
+            if (current.isModified && typeof getMarkdown === 'function') {
+                current.lastMarkdownSnapshot = getMarkdown();
+            }
         }
 
         activeTabId = id;
@@ -83,15 +97,15 @@ function switchTab(id) {
                     'br', 'strong', 'em', 'del', 's', 'a', 'img',
                     'table', 'thead', 'tbody', 'tr', 'th', 'td',
                     'details', 'summary',
-                    'div', 'span', 'input', 'select', 'option', 'button',
+                    'div', 'span', 'input', 'select', 'option', 'button', 'textarea',
                 ],
                 ALLOWED_ATTR: [
                     'href', 'title', 'src', 'alt', 'width', 'height',
                     'class', 'id', 'style',
-                    'type', 'checked', 'disabled', 'value',
+                    'type', 'checked', 'disabled', 'value', 'rows', 'spellcheck', 'placeholder',
                     'open',
                     'contenteditable',
-                    'data-mermaid-source', 'data-math', 'data-wrap', 'data-code-lang',
+                    'data-mermaid-source', 'data-math', 'data-wrap', 'data-code-lang', 'data-callout', 'data-frontmatter', 'data-frontmatter-raw',
                 ],
                 ALLOW_DATA_ATTR: true,
                 ALLOWED_URI_REGEXP: DOMPURIFY_URI_REGEXP
@@ -111,8 +125,11 @@ function switchTab(id) {
     });
     editor.parentElement.scrollTop = tab.scrollTop;
     
-    // エディタが編集可能要素で始まることを確認
+    // エディタが編集可能要素で始まり、末尾にも編集可能要素があることを確認
     ensureEditableStart();
+    if (typeof ensureEditableEnd === 'function') {
+        ensureEditableEnd();
+    }
     
     // チェックボックスをインタラクティブにする
     editor.querySelectorAll('input[type="checkbox"]').forEach(cb => {
@@ -135,6 +152,14 @@ function switchTab(id) {
 
     // トグルブロック（details/summary）をセットアップ
     setupToggleBlocks();
+
+    // コールアウト・YAML Frontmatter を復元
+    if (typeof setupCalloutBlocks === 'function') {
+        setupCalloutBlocks(editor);
+    }
+    if (typeof setupFrontmatterBlocks === 'function') {
+        setupFrontmatterBlocks(editor);
+    }
 
     // TOC コンテナを復元
     reconstructTocContainers();
@@ -174,6 +199,18 @@ function switchTab(id) {
         renderTabs();
         updateWordCount();
         updateStatusBar();
+        if (typeof onTabSwitchedForExternalWatcher === 'function') {
+            onTabSwitchedForExternalWatcher();
+        }
+        if (typeof syncWysiwygToSourceModeAfterTabSwitch === 'function') {
+            syncWysiwygToSourceModeAfterTabSwitch();
+        }
+        if (typeof scheduleOutlineRefresh === 'function') {
+            scheduleOutlineRefresh(50);
+        }
+        if (typeof scheduleSessionSave === 'function') {
+            scheduleSessionSave(300);
+        }
     } finally {
         endProgrammaticEditorUpdate();
     }
@@ -294,6 +331,10 @@ async function closeTab(id) {
 
     tabs.splice(tabIndex, 1);
 
+    if (typeof clearTabDraft === 'function') {
+        clearTabDraft(tab);
+    }
+
     if (tabs.length === 0) {
         // タブがない場合は新しい空のタブを作成
         createTab(null, '無題', '<p><br></p>');
@@ -303,6 +344,10 @@ async function closeTab(id) {
         switchTab(tabs[newIndex].id);
     } else {
         renderTabs();
+    }
+
+    if (typeof scheduleSessionSave === 'function') {
+        scheduleSessionSave(200);
     }
 }
 
@@ -383,6 +428,9 @@ function markModified() {
     if (tab && !tab.isModified) {
         tab.isModified = true;
         renderTabs();
+    }
+    if (tab && typeof scheduleSessionSave === 'function') {
+        scheduleSessionSave();
     }
 }
 

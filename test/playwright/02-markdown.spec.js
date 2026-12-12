@@ -374,6 +374,34 @@ test.describe('Markdown 自動変換テスト', () => {
 
             await app.helpers.assertStackedCodeBlockLayout('#editor li:has(input[type="checkbox"])');
         });
+
+        test('コードブロックが末尾にある場合でも編集用段落が確保され、最終行のArrowDownで下に文字入力できる', async ({ app }) => {
+            await app.page.evaluate(() => {
+                setMarkdown('```js\nconst a = 1;\n```');
+            });
+            await app.page.waitForTimeout(200);
+
+            // 末尾に編集用 <p> が自動確保されていること
+            const lastTag = await app.page.evaluate(() => editor.lastElementChild?.tagName);
+            expect(lastTag).toBe('P');
+
+            // 仮に末尾の <p> が消えて <pre> が最後になっても、最終行の ArrowDown で脱出して入力できること
+            await app.page.evaluate(() => {
+                while (editor.lastElementChild && editor.lastElementChild.tagName !== 'PRE') {
+                    editor.lastElementChild.remove();
+                }
+                const code = editor.querySelector('pre code');
+                setCaretCharacterOffset(code, code.textContent.length);
+                editor.focus();
+            });
+            await app.page.keyboard.press('ArrowDown');
+            await app.page.keyboard.type('コードブロックの下に入力');
+            await app.page.waitForTimeout(150);
+
+            const md = await app.page.evaluate(() => getMarkdown());
+            expect(md).toContain('```js\nconst a = 1;\n```');
+            expect(md).toContain('コードブロックの下に入力');
+        });
     });
 
     test.describe('数式変換（KaTeX）', () => {

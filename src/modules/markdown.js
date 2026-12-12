@@ -279,10 +279,36 @@ function configureTurndown() {
         }
     });
 
+    // GitHub 風コールアウト / アラート（blockquote[data-callout]）
+    turndownService.addRule('calloutBlock', {
+        filter: function(node) {
+            return node.nodeName === 'BLOCKQUOTE' && node.hasAttribute && node.hasAttribute('data-callout');
+        },
+        replacement: function(content, node) {
+            if (typeof serializeCalloutToMarkdown === 'function') {
+                return serializeCalloutToMarkdown(node, turndownService);
+            }
+            return content;
+        }
+    });
+
+    // YAML Frontmatter ブロック（detailsBlock より先に判定）
+    turndownService.addRule('frontmatterBlock', {
+        filter: function(node) {
+            return node.nodeName === 'DETAILS' && node.classList && node.classList.contains('frontmatter-block');
+        },
+        replacement: function(content, node) {
+            if (typeof serializeFrontmatterToMarkdown === 'function') {
+                return serializeFrontmatterToMarkdown(node);
+            }
+            return '';
+        }
+    });
+
     // トグル（details/summary）ブロック: HTMLとして保持
     turndownService.addRule('detailsBlock', {
         filter: function(node) {
-            return node.nodeName === 'DETAILS';
+            return node.nodeName === 'DETAILS' && !(node.classList && node.classList.contains('frontmatter-block'));
         },
         replacement: function(content, node) {
             const summary = node.querySelector(':scope > summary');
@@ -390,6 +416,10 @@ function normalizeTableAlignmentDelimiters(md) {
 
 // ========== Markdown変換 ==========
 function getMarkdown() {
+    if (typeof isSourceModeActive === 'function' && isSourceModeActive() && typeof getSourceEditorValue === 'function') {
+        return getSourceEditorValue();
+    }
+
     const editorEl = editor || document.getElementById('editor');
     if (!editorEl) {
         console.error('[getMarkdown] editor element not found');
@@ -406,6 +436,15 @@ function getMarkdown() {
 
     // 変換用にエディタ内容をクローン
     const clone = editorEl.cloneNode(true);
+
+    // Frontmatter ブロックは Turndown の空白正規化を受けないよう、先頭で直接シリアライズして分離する
+    let frontmatterPrefix = '';
+    const originalFmBlocks = editorEl.querySelectorAll('details.frontmatter-block');
+    const clonedFmBlocks = clone.querySelectorAll('details.frontmatter-block');
+    if (originalFmBlocks.length > 0 && typeof serializeFrontmatterToMarkdown === 'function') {
+        frontmatterPrefix = serializeFrontmatterToMarkdown(originalFmBlocks[0]);
+    }
+    clonedFmBlocks.forEach(el => el.remove());
 
     // チェックボックスの checked プロパティを checked 属性へ同期
     // innerHTML シリアライズ時は属性のみ保持され、プロパティは保持されない
@@ -433,6 +472,10 @@ function getMarkdown() {
 
     let md = turndownService.turndown(clone.innerHTML);
     md = normalizeTableAlignmentDelimiters(md);
+
+    if (frontmatterPrefix) {
+        md = md ? frontmatterPrefix + md : frontmatterPrefix.replace(/\n\n$/, '\n');
+    }
 
     return md;
 }
@@ -579,6 +622,14 @@ function setMarkdown(md) {
             return;
         }
 
+        // 先頭の YAML Frontmatter を抽出（marked に水平線・Setext見出しと誤認させない）
+        let extractedFrontmatter = null;
+        if (typeof extractYamlFrontmatter === 'function') {
+            const fmResult = extractYamlFrontmatter(md);
+            extractedFrontmatter = fmResult.frontmatter;
+            md = fmResult.body;
+        }
+
         // タスクリスト項目を正規化（GFMでは [x]/[ ] の直後に空白が必要）
         // 例: "- [x]"（空白なし）→ "- [x] "（空白あり）
         md = md.replace(/^(\s*[-*+]\s+\[[ xX]\])([^\s]|$)/gm, '$1 $2');
@@ -615,16 +666,16 @@ function setMarkdown(md) {
             'blockquote', 'pre', 'code', 'hr',
             'br', 'strong', 'em', 'del', 's', 'a', 'img',
             'table', 'thead', 'tbody', 'tr', 'th', 'td',
-            'details', 'summary',  // toggle support
-            'div', 'span', 'input',  // custom elements containers
+            'details', 'summary',  // toggle & frontmatter support
+            'div', 'span', 'input', 'select', 'option', 'button', 'textarea',  // custom elements containers
         ],
         ALLOWED_ATTR: [
             'href', 'title', 'src', 'alt', 'width', 'height',
             'class', 'id', 'style', 'align',
-            'type', 'checked', 'disabled',
+            'type', 'checked', 'disabled', 'value', 'rows', 'spellcheck', 'placeholder',
             'open',
             'contenteditable',
-            'data-mermaid-source', 'data-math', 'data-wrap',  // custom data attributes
+            'data-mermaid-source', 'data-math', 'data-wrap', 'data-callout', 'data-frontmatter', 'data-frontmatter-raw',
         ],
         ALLOW_DATA_ATTR: true,
         ALLOWED_URI_REGEXP: DOMPURIFY_URI_REGEXP,
@@ -634,6 +685,15 @@ function setMarkdown(md) {
             editorEl.innerHTML = cleanHtml;
             console.log('[setMarkdown] editor.innerHTML length:', editorEl.innerHTML.length);
             ensureTableCellPlaceholders(editorEl);
+            if (extractedFrontmatter !== null && typeof createFrontmatterElement === 'function') {
+                const fmEl = createFrontmatterElement(extractedFrontmatter, false);
+                editorEl.insertBefore(fmEl, editorEl.firstChild);
+                if (editorEl.children.length === 1) {
+                    const emptyP = document.createElement('p');
+                    emptyP.innerHTML = '<br>';
+                    editorEl.appendChild(emptyP);
+                }
+            }
         } catch (e) {
             console.error('[setMarkdown] Exception:', e);
         }
@@ -680,10 +740,23 @@ function setMarkdown(md) {
 
         // トグルブロックをセットアップ
         setupToggleBlocks();
+
+        // コールアウト・YAML Frontmatter をセットアップ
+        if (typeof setupCalloutBlocks === 'function') {
+            setupCalloutBlocks(editorEl);
+        }
+        if (typeof setupFrontmatterBlocks === 'function') {
+            setupFrontmatterBlocks(editorEl);
+        }
         
         // altテキスト表示用の画像エラーハンドリングをセットアップ
         // ハンドラは img.complete を見るため同期呼び出しで即時失敗検知できる
         setupImageErrorHandling();
+
+        // 末尾がコードブロック・表等のブロック要素でも下に入力できるよう編集用段落を保証
+        if (typeof ensureEditableEnd === 'function') {
+            ensureEditableEnd();
+        }
         
         // DOMPurify未読込時は警告ログを出す
         if (typeof DOMPurify === 'undefined') {

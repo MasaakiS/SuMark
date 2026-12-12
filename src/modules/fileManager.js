@@ -54,6 +54,31 @@ async function newFile() {
     editor.focus();
 }
 
+// ファイルを読み込み、エディタ表示用の前処理済み Markdown を返す共通ヘルパー
+async function readAndPrepareMarkdownFile(normalizedFilePath) {
+    let contents = await readTextFile(normalizedFilePath);
+
+    // エディタ表示用に相対アセットを解決
+    const lastSlash = Math.max(normalizedFilePath.lastIndexOf('/'), normalizedFilePath.lastIndexOf('\\'));
+    const fileDir = normalizedFilePath.substring(0, lastSlash);
+    contents = resolveRelativeImages(contents, fileDir);
+    try {
+        contents = await resolveRelativeCsvLinks(contents, fileDir);
+    } catch (err) {
+        console.warn('[DEBUG readAndPrepareMarkdownFile] CSV link resolution failed (non-critical):', err.message);
+    }
+
+    // Notion エクスポート形式の複数行テーブルセルを正規化
+    contents = preprocessNotionMarkdown(contents);
+
+    // GFMタスク項目は [x]/[ ] の後ろに空白が必要
+    contents = contents.replace(/^(\s*[-*+]\s+\[[ xX]\])([^\s]|$)/gm, '$1 $2');
+    // 空タスク項目は ZWSP を入れて marked のタスク判定を維持
+    contents = contents.replace(/^(\s*[-*+]\s+\[[ xX]\])\s*$/gm, '$1 \u200B');
+
+    return contents;
+}
+
 // 指定パスからファイルを開く（ダイアログ/ドラッグ&ドロップ共通）
 async function openFileFromPath(filePath) {
     try {
@@ -66,39 +91,15 @@ async function openFileFromPath(filePath) {
         if (existingTab) {
             console.log('[DEBUG openFileFromPath] File already open, switching tab');
             switchTab(existingTab.id);
+            if (typeof addRecentFile === 'function') {
+                addRecentFile(normalizedFilePath);
+            }
             return;
         }
 
         console.log('[DEBUG openFileFromPath] Reading file...');
-        let contents = await readTextFile(normalizedFilePath);
-        console.log('[DEBUG openFileFromPath] File read successfully, contents length:', contents.length);
-
-        // エディタ表示用に相対アセットを解決
-        const lastSlash = Math.max(normalizedFilePath.lastIndexOf('/'), normalizedFilePath.lastIndexOf('\\'));
-        const fileDir = normalizedFilePath.substring(0, lastSlash);
-        console.log('[DEBUG openFileFromPath] fileDir:', fileDir);
-        console.log('[DEBUG openFileFromPath] Resolving relative images...');
-        contents = resolveRelativeImages(contents, fileDir);
-        console.log('[DEBUG openFileFromPath] Resolving CSV links...');
-        try {
-            contents = await resolveRelativeCsvLinks(contents, fileDir);
-            console.log('[DEBUG openFileFromPath] CSV links resolved successfully');
-        } catch (err) {
-            console.warn('[DEBUG openFileFromPath] CSV link resolution failed (non-critical):', err.message);
-            // CSV解決失敗は非致命なので処理を継続
-        }
-
-        // Notion エクスポート形式の複数行テーブルセルを正規化
-        console.log('[DEBUG openFileFromPath] Preprocessing Notion markdown...');
-        contents = preprocessNotionMarkdown(contents);
-
-        // GFMタスク項目は [x]/[ ] の後ろに空白が必要
-        contents = contents.replace(/^(\s*[-*+]\s+\[[ xX]\])([^\s]|$)/gm, '$1 $2');
-        // ZWSP を挿入する理由:
-        // 空タスク項目はそのままだとパーサが通常リスト扱いし、
-        // roundtrip 時にチェックボックス情報を失うため。
-        // 空タスク項目は ZWSP を入れて marked のタスク判定を維持
-        contents = contents.replace(/^(\s*[-*+]\s+\[[ xX]\])\s*$/gm, '$1 \u200B');
+        const contents = await readAndPrepareMarkdownFile(normalizedFilePath);
+        console.log('[DEBUG openFileFromPath] File prepared, contents length:', contents.length);
 
         console.log('[DEBUG openFileFromPath] Creating tab...');
         const filename = normalizedFilePath.split('/').pop().split('\\').pop();
@@ -112,6 +113,15 @@ async function openFileFromPath(filePath) {
         redoStack = [];
         currentState = null;
         saveEditorState();
+        if (typeof addRecentFile === 'function') {
+            addRecentFile(normalizedFilePath);
+        }
+        if (typeof recordTabFileMtime === 'function') {
+            await recordTabFileMtime(tab);
+        }
+        if (typeof scheduleSessionSave === 'function') {
+            scheduleSessionSave(300);
+        }
         console.log('[DEBUG openFileFromPath] SUCCESS');
 
     } catch (err) {
@@ -369,12 +379,24 @@ async function saveFile(defaultPath = null) {
             if (elapsed >= 30) {
                 showError('保存に30秒以上かかりました（' + elapsed.toFixed(1) + '秒）。ファイルサイズやストレージの状態をご確認ください。');
             }
-            tab.filePath = filePath;
-            tab.title = filePath.split('/').pop().split('\\').pop();
+            tab.filePath = normalizeFilePath(filePath);
+            tab.title = tab.filePath.split('/').pop().split('\\').pop();
             tab.content = editor.innerHTML;
             tab.isModified = false;
             renderTabs();
             updateStatusBar();
+            if (typeof addRecentFile === 'function') {
+                addRecentFile(tab.filePath);
+            }
+            if (typeof recordTabFileMtime === 'function') {
+                await recordTabFileMtime(tab);
+            }
+            if (typeof clearTabDraft === 'function') {
+                await clearTabDraft(tab);
+            }
+            if (typeof saveSessionSnapshot === 'function') {
+                await saveSessionSnapshot();
+            }
         }
     } catch (err) {
         console.error('Error saving file:', err);
@@ -397,12 +419,24 @@ async function saveAsFile() {
             let markdown = getMarkdown();
             markdown = await resolveImagesForSave(markdown, filePath);
             await writeTextFile(filePath, markdown);
-            tab.filePath = filePath;
-            tab.title = filePath.split('/').pop().split('\\').pop();
+            tab.filePath = normalizeFilePath(filePath);
+            tab.title = tab.filePath.split('/').pop().split('\\').pop();
             tab.content = editor.innerHTML;
             tab.isModified = false;
             renderTabs();
             updateStatusBar();
+            if (typeof addRecentFile === 'function') {
+                addRecentFile(tab.filePath);
+            }
+            if (typeof recordTabFileMtime === 'function') {
+                await recordTabFileMtime(tab);
+            }
+            if (typeof clearTabDraft === 'function') {
+                await clearTabDraft(tab);
+            }
+            if (typeof saveSessionSnapshot === 'function') {
+                await saveSessionSnapshot();
+            }
         }
     } catch (err) {
         console.error('Error saving file as:', err);

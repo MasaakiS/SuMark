@@ -126,6 +126,122 @@ fn exit_app(app_handle: tauri::AppHandle) {
     app_handle.exit(0);
 }
 
+/// AppLocalData 配下の安全なパスを解決する（パストラバーサル防止）
+fn resolve_app_data_path(
+    app_handle: &tauri::AppHandle,
+    rel_path: &str,
+) -> Result<std::path::PathBuf, String> {
+    let base_dir = app_handle
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Failed to resolve app_local_data_dir: {}", e))?;
+
+    let rel = std::path::Path::new(rel_path);
+    if rel.is_absolute() {
+        return Err("Absolute path is not allowed".to_string());
+    }
+    for comp in rel.components() {
+        match comp {
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => {
+                return Err("Invalid relative path".to_string());
+            }
+            _ => {}
+        }
+    }
+
+    Ok(base_dir.join(rel))
+}
+
+/// AppLocalData 配下のテキストファイルを読み込む（存在しない場合は None）
+#[tauri::command]
+fn read_app_data_file(
+    app_handle: tauri::AppHandle,
+    rel_path: String,
+) -> Result<Option<String>, String> {
+    let path = resolve_app_data_path(&app_handle, &rel_path)?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read app data file: {}", e))?;
+    Ok(Some(content))
+}
+
+/// AppLocalData 配下のテキストファイルを安全に書き込む（一時ファイル経由でアトミック置換）
+#[tauri::command]
+fn write_app_data_file(
+    app_handle: tauri::AppHandle,
+    rel_path: String,
+    content: String,
+) -> Result<(), String> {
+    let path = resolve_app_data_path(&app_handle, &rel_path)?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create app data directory: {}", e))?;
+        }
+    }
+
+    let tmp_name = format!(
+        "{}.tmp",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("data")
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    std::fs::write(&tmp_path, content.as_bytes())
+        .map_err(|e| format!("Failed to write temp app data file: {}", e))?;
+
+    if let Err(_) = std::fs::rename(&tmp_path, &path) {
+        // Windows 等で既存ファイルへの上書き rename が失敗する場合のフォールバック
+        if path.exists() {
+            let _ = std::fs::remove_file(&path);
+        }
+        if let Err(e) = std::fs::rename(&tmp_path, &path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("Failed to replace app data file: {}", e));
+        }
+    }
+
+    Ok(())
+}
+
+/// AppLocalData 配下のファイルを削除する（存在しない場合は成功扱い）
+#[tauri::command]
+fn delete_app_data_file(
+    app_handle: tauri::AppHandle,
+    rel_path: String,
+) -> Result<(), String> {
+    let path = resolve_app_data_path(&app_handle, &rel_path)?;
+    if !path.exists() {
+        return Ok(());
+    }
+    std::fs::remove_file(&path)
+        .map_err(|e| format!("Failed to delete app data file: {}", e))?;
+    Ok(())
+}
+
+/// 指定ファイルの最終更新時刻（UNIX エポックからのミリ秒）を返す。
+/// ファイルが存在しない場合は None を返す。
+#[tauri::command]
+fn get_file_mtime(path: String) -> Result<Option<u64>, String> {
+    let p = std::path::Path::new(&path);
+    if !p.exists() {
+        return Ok(None);
+    }
+    let metadata = std::fs::metadata(p)
+        .map_err(|e| format!("Failed to read file metadata: {}", e))?;
+    let modified = metadata
+        .modified()
+        .map_err(|e| format!("Failed to read modified time: {}", e))?;
+    let duration = modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    Ok(Some(duration.as_millis() as u64))
+}
+
 /// Returns self-test configuration only when SUMARK_SELFTEST=1 is set.
 #[tauri::command]
 fn get_selftest_config() -> Option<SelfTestConfig> {
@@ -198,6 +314,10 @@ fn main() {
             allow_close,
             exit_app,
             get_initial_files,
+            read_app_data_file,
+            write_app_data_file,
+            delete_app_data_file,
+            get_file_mtime,
             get_selftest_config,
             finish_selftest
         ])

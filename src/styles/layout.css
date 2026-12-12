@@ -33,6 +33,20 @@
     background-color: #d0d0d0;
 }
 
+.toolbar-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
+.toolbar-btn-labeled {
+    width: auto;
+    padding: 0 8px;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
 .toolbar-divider {
     width: 1px;
     height: 24px;
@@ -133,6 +147,159 @@
     color: #333;
 }
 
+/* ========== External File Change Banner ========== */
+.external-change-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 14px;
+    background-color: #fff8db;
+    border-bottom: 1px solid #f0d77b;
+    color: #5c4800;
+    font-size: 13px;
+    flex-shrink: 0;
+}
+
+.external-change-banner[data-change-type="deleted"] {
+    background-color: #fff1f2;
+    border-bottom-color: #fda4af;
+    color: #9f1239;
+}
+
+.external-change-message {
+    flex: 1;
+    min-width: 0;
+}
+
+.external-change-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.external-change-btn {
+    border: 1px solid #d4b94c;
+    background-color: #fff;
+    color: #3b2f00;
+    border-radius: 4px;
+    padding: 4px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.external-change-btn:hover {
+    background-color: #fef3c7;
+}
+
+.external-change-btn-reload {
+    background-color: #2563eb;
+    border-color: #2563eb;
+    color: #fff;
+}
+
+.external-change-btn-reload:hover {
+    background-color: #1d4ed8;
+}
+
+/* ========== Workspace Area & Outline Sidebar ========== */
+.workspace-area {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.outline-sidebar {
+    width: 240px;
+    min-width: 180px;
+    max-width: 320px;
+    display: flex;
+    flex-direction: column;
+    background-color: #f8f9fa;
+    border-right: 1px solid #e0e0e0;
+    flex-shrink: 0;
+    overflow: hidden;
+}
+
+.outline-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    border-bottom: 1px solid #e5e7eb;
+    font-size: 12px;
+    font-weight: 700;
+    color: #57606a;
+    user-select: none;
+}
+
+.outline-close-btn {
+    border: none;
+    background: transparent;
+    color: #6e7781;
+    font-size: 16px;
+    line-height: 1;
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.outline-close-btn:hover {
+    background: #e5e7eb;
+    color: #1f2328;
+}
+
+.outline-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px 0;
+}
+
+.outline-empty {
+    padding: 16px 12px;
+    font-size: 12px;
+    color: #8c959f;
+}
+
+.outline-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: transparent;
+    color: #374151;
+    font-size: 13px;
+    line-height: 1.45;
+    padding: 5px 12px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-left: 3px solid transparent;
+    font-family: inherit;
+}
+
+.outline-item:hover {
+    background-color: #edf2f7;
+    color: #111827;
+}
+
+.outline-item.active {
+    background-color: #e6f2ff;
+    border-left-color: #4a9eff;
+    color: #1d4ed8;
+    font-weight: 600;
+}
+
+.toolbar-btn.active {
+    background-color: #dbeafe;
+    color: #1d4ed8;
+}
+
 /* ========== Editor Container ========== */
 .editor-container {
     flex: 1;
@@ -161,4 +328,34 @@
     cursor: default;
     direction: rtl;
     text-align: left;
+}
+
+.status-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+}
+
+.status-mode-badge {
+    border: 1px solid #d0d7de;
+    background: #fff;
+    color: #57606a;
+    border-radius: 4px;
+    padding: 1px 7px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.status-mode-badge:hover {
+    background: #eaeef2;
+    color: #1f2328;
+}
+
+.status-mode-badge.source-active {
+    background: #dbeafe;
+    border-color: #4a9eff;
+    color: #1d4ed8;
 }
