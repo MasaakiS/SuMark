@@ -185,6 +185,12 @@ npm run dev
 > sudo xattr -r -d com.apple.quarantine /Applications/SuMark.app
 > ```
 
+> ⚠️ **Windows について**
+> - 現在の配布物は未署名のため、初回起動時に Windows Defender SmartScreen（「Windows によって PC が保護されました」）が表示される場合があります。その場合は **「詳細情報」→「実行」** をクリックして起動してください。
+> - ポータブル版の ZIP は、そのまま実行せず任意のフォルダへ展開（解凍）してから `SuMark.exe` を起動してください。
+> - 実行には [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/ja-jp/microsoft-edge/webview2/) が必要です（Windows 11 は標準搭載）。
+> - ソースから開発・ビルドする場合は、[Microsoft C++ Build Tools](https://visualstudio.microsoft.com/ja/visual-cpp-build-tools/)（「C++ によるデスクトップ開発」ワークロード）が必要です。
+
 ## ビルド
 
 ### macOS向けビルド
