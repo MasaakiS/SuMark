@@ -152,13 +152,14 @@ Tauriベースのデスクトップ向けWYSIWYG Markdownエディターです�
 
 ### 必要な環境
 
-1. **Rust** (1.70以上)
+1. **Rust** (1.77.2 以上 / 最新安定版推奨)
    ```bash
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
    ```
 
-2. **Node.js** (16以上)
+2. **Node.js** (22 LTS 以上 / 24 推奨)
    - [公式サイト](https://nodejs.org/)からダウンロード
+   - ※ Node.js 16 / 18 / 20 などサポート終了（EOL）バージョンは対象外です
 
 3. **Tauri CLI** (プロジェクトにインストール済み)
 
@@ -198,8 +199,8 @@ npm run build:win
 
 ### Linux / Chromebook向けビルド
 ```bash
-# 事前にシステム依存パッケージをインストール
-sudo apt-get install -y libwebkit2gtk-4.0-dev libgtk-3-dev \
+# 事前にシステム依存パッケージをインストール（Ubuntu 24.04 / WebKitGTK 4.1）
+sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
   libayatana-appindicator3-dev librsvg2-dev libssl-dev
 
 npm run build:linux

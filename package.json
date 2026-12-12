@@ -3,6 +3,9 @@
   "version": "2.0.0",
   "description": "SuMark - A powerful WYSIWYG Markdown editor",
   "main": "src/index.html",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev --no-watch",
