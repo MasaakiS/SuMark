@@ -230,6 +230,60 @@ test.describe('保存・再オープン ラウンドトリップテスト', () =
             const hasBr = await item2.evaluate(el => !!el.querySelector('br'));
             expect(hasBr).toBe(true);
         });
+
+        test('空行を挟む複数タスクリスト・多段ネスト・通常リスト混在を3回連続保存・再読込しても崩れない', async ({ app }) => {
+            const initialMd = [
+                '- [ ] fdfdfdd',
+                '- [x] ffdfdfdf',
+                '- [ ] ffdf',
+                '    - [ ] dfdf',
+                '        - [x] dfdf',
+                '            - [ ] dffd',
+                '    - [ ] ',
+                '',
+                '- [ ] dsdsd',
+                '- [ ] 日本語',
+                '',
+                '- 通常親',
+                '    - [ ] タスク子',
+                '        - 通常孫',
+                '            - [x] タスクひ孫',
+            ].join('\n');
+
+            const snapshots = await app.page.evaluate((md) => {
+                let current = md;
+                const results = [];
+                for (let round = 1; round <= 3; round++) {
+                    setMarkdown(current);
+                    current = getMarkdown();
+                    results.push({
+                        md: current,
+                        cbCount: document.querySelectorAll('#editor input[type="checkbox"]').length,
+                        checkedCount: document.querySelectorAll('#editor input[type="checkbox"]:checked').length,
+                        preCount: document.querySelectorAll('#editor pre').length,
+                        loosePCount: document.querySelectorAll('#editor li.task-list-item > p').length,
+                        nonCanonicalCount: Array.from(document.querySelectorAll('#editor input[type="checkbox"]'))
+                            .filter(cb => !cb.parentElement || cb.parentElement.tagName !== 'LI' || !cb.parentElement.classList.contains('task-list-item'))
+                            .length,
+                    });
+                }
+                return results;
+            }, initialMd);
+
+            for (const snap of snapshots) {
+                // チェックボックス11個（うちチェック済み3個）が全ラウンドで維持されること
+                expect(snap.cbCount).toBe(11);
+                expect(snap.checkedCount).toBe(3);
+                // ネスト項目が二重インデントでコードブロック化していないこと
+                expect(snap.preCount).toBe(0);
+                // Loose List の <p> 包みが残らず正規形 DOM に統一されていること
+                expect(snap.loosePCount).toBe(0);
+                expect(snap.nonCanonicalCount).toBe(0);
+            }
+            // 1回目以降の保存出力が完全に冪等（何回保存・再読込しても不変）であること
+            expect(snapshots[1].md).toBe(snapshots[0].md);
+            expect(snapshots[2].md).toBe(snapshots[0].md);
+        });
     });
 
     // ─────────────────────────────────────────────

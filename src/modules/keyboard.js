@@ -937,9 +937,9 @@ function handleEnterKey(e) {
     if (tag === 'LI') {
         const text = block.textContent.trim();
         const hasCheckbox = block.querySelector('input[type="checkbox"]');
-        const effectiveText = hasCheckbox ? text.replace(/^\s*/, '') : text;
+        const effectiveText = hasCheckbox ? block.textContent.replace(/[\s\u200B]/g, '') : text;
 
-        if (effectiveText === '' || (hasCheckbox && block.textContent.replace(/\s/g, '') === '')) {
+        if (effectiveText === '') {
             e.preventDefault();
             const list = block.parentNode;
             const parentLi = list.closest('li');
@@ -991,14 +991,15 @@ function handleEnterKey(e) {
             newCb.checked = false;
             newLi.appendChild(newCb);
 
-            // キャレット配置を安定させるため、チェックボックス後の空白を保持
-            const spacer = document.createTextNode(' ');
+            // Flex コンテナ内では通常スペース ' ' のみのテキストノードがレイアウト崩壊し、
+            // キャレットがチェックボックス左側へ飛ぶため、描画ボックスを持つ ZWSP を配置する
+            const spacer = document.createTextNode('\u200B');
             newLi.appendChild(spacer);
 
             if (hasAfterContent) {
                 const firstNode = afterFrag.firstChild;
                 if (firstNode && firstNode.nodeType === Node.TEXT_NODE) {
-                    firstNode.textContent = firstNode.textContent.replace(/^\s+/, '');
+                    firstNode.textContent = firstNode.textContent.replace(/^[\s\u200B]+/, '');
                 }
                 newLi.appendChild(afterFrag);
             }
@@ -1011,16 +1012,15 @@ function handleEnterKey(e) {
                 parentList.appendChild(newLi);
             }
 
-            // 新規項目のチェックボックス後ろへカーソル移動
+            // 新規項目のチェックボックス後ろへカーソル移動（focus を先に行い WebKit の選択リセットを防ぐ）
+            editor.focus();
             const textNode = spacer;
             if (textNode && textNode.nodeType === Node.TEXT_NODE) {
                 const newRange = document.createRange();
-                newRange.setStart(textNode, 1);
+                newRange.setStart(textNode, textNode.length);
                 newRange.collapse(true);
                 sel2.removeAllRanges();
                 sel2.addRange(newRange);
-                // エディタフォーカスを保証
-                editor.focus();
             } else {
                 // フォールバック: テキストノードが無ければ setCursorTo を使う
                 setCursorTo(newLi);

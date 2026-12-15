@@ -3,6 +3,8 @@
 このファイルは GitHub Copilot（と類似のペアプログラミングAI）向けのガイドです。
 プロジェクト固有の方針・実行方法・注意点をまとめています。提案を行う際はまずここに従ってください。
 
+思考プロセス、実装計画、チャットでの応答はすべて日本語で行ってください。
+
 ## プロジェクト概要
 - 名称: SuMark
 - 概要: Tauri ベースのデスクトップ向け WYSIWYG Markdown エディタ。Markdown ↔ HTML の双方向変換、画像/添付ファイルの扱い、PDF 出力などを提供します。
@@ -18,18 +20,20 @@ npm run dev
 ## 主要ファイル
 - フロントエンド/ロジック: 
    - `src/main.js`（エントリーポイント、初期化、イベントハンドリング）
-   - `src/utils.js`（ユーティリティ関数、Markdown変換ロジック、ファイル操作など）
-   - `src/nodeUtils.js`（DOM ノード操作）
-   - `src/pasteUtils.js`（ペースト処理）
-   - `src/codeHighlight.js`（コードブロックハイライト）
-   - `src/mathRender.js`（KaTeX 数式レンダリング）
-   - `src/mermaidManager.js`（Mermaid 図表管理）
-   - `src/tocManager.js`（目次生成・管理）
-   - `src/toggleBlock.js`（トグルブロック管理）
-   - `src/autoConvert.js`（自動変換処理）
-   - `src/markdown.js`（Markdown変換ロジック）
-   - `src/keyboard.js`（キーボードイベント処理）
-- UI: `src/index.html`, `src/styles/`（7ファイルに分割: base, layout, editor, markdown, components, dialogs, print）
+   - `src/modules/utils.js`（汎用ユーティリティ関数）
+   - `src/modules/nodeUtils.js`（DOM ノード操作、共通保護領域判定 `isInsideProtectedBlock()`）
+   - `src/modules/pasteUtils.js`（ペースト処理）
+   - `src/modules/codeHighlight.js`（コードブロックハイライト・行番号）
+   - `src/modules/mathRender.js`（`marked` 数式トークナイザ拡張、KaTeX 数式レンダリング）
+   - `src/modules/mermaidManager.js`（Mermaid 図表管理）
+   - `src/modules/tocManager.js`（目次生成・管理）
+   - `src/modules/toggleBlock.js`（トグルブロック管理）
+   - `src/modules/autoConvert.js`（入力時の自動変換処理）
+   - `src/modules/markdown.js`（Markdown ↔ HTML 双方向変換、コードブロック保護 `transformOutsideCodeBlocks()`、タスクリスト正規化 `normalizeTaskListDom()`）
+   - `src/modules/markdownExtensions.js`（GitHub 風コールアウト、YAML Frontmatter）
+   - `src/modules/fileManager.js`（ファイル読込・保存、相対画像/CSV パス解決）
+   - `src/modules/keyboard.js`（キーボードイベント処理）
+- UI: `src/index.html`, `src/styles/`（8ファイルに分割: base, layout, editor, markdown, components, dialogs, print, theme-dark）
 - Tauri (Rust): `src-tauri/Cargo.toml`
 - ドキュメント: `docs/`（設計・実装ガイド）
 - パッケージ設定: `package.json`
@@ -44,6 +48,30 @@ npm run dev
 - DOM 操作は `getAttribute` / `setAttribute` と生の属性値を意識する（ブラウザが `src` をノーマライズすることがあるため）。
 - インターネット接続できない場所でも動作するよう、外部リソースへの依存しないこと。必要なライブラリはローカルに含める。
 
+
+## 設計不変条件（⚠️ 再発防止・絶対遵守）
+
+過去に繰り返し退行（リグレッション）が発生した箇所のため、以下の 4 ルールは**例外なく必ず守ること**。
+
+### 1. Markdown 文字列への直接正規表現の禁止（コードブロック保護の徹底）
+- 生の Markdown 文字列や、`marked.parse()` 後の HTML 文字列（`dirtyHtml`）に対して、直接 `.replace()` を当ててはならない（PowerShell の `$変数` やコード内の Markdown サンプルが破壊される）。
+- `marked` 前の文字列前処理を追加・変更する場合は、必ず `src/modules/markdown.js` の `preprocessMarkdownForMarked()` に集約し、`transformOutsideCodeBlocks(md, fn, { protectInlineCode })` を経由させること。
+- 保存時の画像パス・リンク置換（`resolveImagesForSave()` 等）も必ず `transformOutsideCodeBlocks(..., { protectInlineCode: true })` の保護下で実行すること。
+- 動的な文字列を `String.prototype.replace(target, ...)` で置換する際は、置換文字列内の `$`（`$&`, `$1`, `$$` 等）の特殊展開バグを防ぐため、**第 2 引数は必ず関数渡し（`() => replacement`）にすること**。
+
+### 2. Markdown 構文拡張と DOM 保護領域の統一
+- 数式（`$...$`, `$$...$$`）などの Markdown 構文は、DOM 化後のテキストノード正規表現走査で行わず、`marked.use({ extensions })` のトークナイザ拡張（`src/modules/mathRender.js` の `configureMarkedMathExtension()`）として構文解析段階で処理すること。
+- エディタ DOM 上の走査や自動変換（`autoConvert.js` 等）では、個別に `PRE` / `CODE` タグだけを判定するのではなく、必ず共通ヘルパー `isInsideProtectedBlock(node, editor)`（`src/modules/nodeUtils.js`）を使用してコードブロック・インラインコード・Frontmatter・Mermaid・数式・`contenteditable="false"` を一括除外すること。
+
+### 3. タスクリストの正規 DOM 形と再帰インデントの維持
+- エディタ上のタスクリスト DOM は、すべての入口（`setMarkdown()`、タブ復元、ペースト、ドロップ）および保存直前のクローン（`getMarkdown()`）で必ず `normalizeTaskListDom()` を通し、**`ul.contains-task-list > li.task-list-item > input[type="checkbox"]`（`<p>` 包みなし）の単一構造**に統一すること。
+- `.task-list-item` に `display: flex` を指定してはならない（WebKit で空項目の匿名 Flex ボックス幅が 0px になり改行直後のキャレットが消えるほか、`<strong>` / `<code>` 等のインライン要素ごとに `column-gap` の隙間が分裂するため、`display: block; position: relative; padding-left: 1.6em;`＋絶対配置チェックボックスを維持すること）。
+- 空タスク項目でキャレット位置を確保する際は、先頭インデントズレを起こす `' '` や `'\u00A0'` を使わず、**`'\u200B'`（ゼロ幅スペース）** を使用すること（空判定は `/[\s\u200B]/g` で行う）。
+- Turndown の `taskListCheckbox` ルールで **`depth` を独自カウントしてインデントを付与してはならない**。Turndown 標準の `listItem` と同じく「各 `<li>` は自身のプレフィックス（`- [ ] ` / `- [x] `）のみを付け、2 行目以降（子リスト・`<br>`・コードブロック）を親 `<li>` が 1 回だけ +4 スペース字下げする」再帰モデルを維持すること（Loose List や通常リスト混在時の二重インデント＝コードブロック化を防ぐため）。
+
+### 4. フォーム部品の CSS と WebKit（macOS Tauri）基準の検証
+- `<input>` / `<button>` / `<select>` 等のフォーム部品で `em` 単位を使う場合は、ブラウザ UA スタイルの独自フォントサイズ（macOS WebKit では約 `11px`）によってサイズや縦位置がズレるため、**必ず `font-size: inherit` を明示**し、OS ネイティブ描画のクセを避ける場合は `-webkit-appearance: none; appearance: none;` を併用すること。
+- レイアウトや高さ揃えの修正時は、Chromium のヘッドレス実行だけで完了とせず、必ず WebKit（または `npm run dev` の実アプリ画面）で位置ずれがないことを確認すること。
 
 ## Markdown / テーブルに関する注意点
 - エディタは `contenteditable` ベースの WYSIWYG。貼り付けや自動変換で「表の中に表」が生成されないよう、挿入前に必ず挿入先が `td` / `th` 内かどうかをチェックすること。
@@ -79,7 +107,7 @@ npm run dev
 | ファイル | フィールド | 影響範囲 |
 |---|---|---|
 | `package.json` | `"version"` | npm / タグ管理 |
-| `src-tauri/tauri.conf.json` | `package.version` | **インストーラーのファイル名** (`.dmg`, `.msi`, `.deb`, `.rpm`, `.exe`) |
+| `src-tauri/tauri.conf.json` | `"version"` | **インストーラーのファイル名** (`.dmg`, `.msi`, `.deb`, `.rpm`, `.exe`) |
 | `src-tauri/Cargo.toml` | `version` | Rust バイナリのバージョン情報 |
 
 ### リリース手順チェックリスト
@@ -109,7 +137,7 @@ npm run dev
    ```bash
    # 確認コマンド
    echo "package.json: $(jq -r .version package.json)"
-   echo "tauri.conf.json: $(jq -r .package.version src-tauri/tauri.conf.json)"
+   echo "tauri.conf.json: $(jq -r .version src-tauri/tauri.conf.json)"
    echo "Cargo.toml: $(grep '^version' src-tauri/Cargo.toml | head -1)"
    ```
    3 つの出力が一致していることを確認してからタグを作成すること。
@@ -265,7 +293,8 @@ npm run test:e2e:headed            # ブラウザ表示で実行
 #### ✓ UI/スタイル修正時
 
 - [ ] **クラス/ID変更の追跡**: クラス名を変更した場合、JS側の `querySelector`、`classList` 参照が同期しているか
-- [ ] **CSS適用状態テスト**: `npm run dev` で起動し、視覚的に修正が反映されているか確認
+- [ ] **CSS適用状態テスト**: `npm run dev`（macOS WebKit 実画面）または WebKit ブラウザで視覚的に修正が反映されているか確認
+- [ ] **フォーム部品の単位基準**: `<input>` 等で `em` を使う場合、`font-size: inherit` と `appearance: none` を指定したか確認
 - [ ] **影響範囲確認**: `.markdown-body` 配下や共通クラスの修正は、他要素への波及効果を確認
 - [ ] **Markdown要素（表・コード・引用）**: 表の中に要素挿入時は `closest('td, th')` で検査済みか確認
 
@@ -285,8 +314,9 @@ npm run test:e2e:headed            # ブラウザ表示で実行
 
 #### ✓ Markdown変換関連の修正時
 
-- [ ] **双方向変換テスト**: Markdown → HTML、HTML → Markdown の両方向で、データが欠落しないか
-- [ ] **特殊要素**: リンク、画像、コード、表、リスト、引用などの構造が保持されているか確認
+- [ ] **双方向・連続往復テスト**: Markdown → HTML → Markdown を複数回（2〜3回）繰り返してもデータが欠落・変質しないか
+- [ ] **コードブロック保護確認**: 文字列前処理・置換は `transformOutsideCodeBlocks()` と関数渡し置換 `() => rep` を通しているか
+- [ ] **特殊要素**: リンク、画像、コード、表、リスト（タスクリスト正規 DOM `normalizeTaskListDom()` 含む）、引用、数式などの構造が保持されているか確認
 - [ ] **サニタイズ確認**: `escapeHtml()` が必要な箇所で適切に使用されているか
 
 #### ✓ 修正後の最終確認

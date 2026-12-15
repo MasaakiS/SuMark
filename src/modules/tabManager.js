@@ -131,10 +131,14 @@ function switchTab(id) {
         ensureEditableEnd();
     }
     
-    // チェックボックスをインタラクティブにする
-    editor.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-        cb.removeAttribute('disabled');
-    });
+    // タスクリスト DOM を正規形へ統一し、チェックボックスをインタラクティブにする
+    if (typeof normalizeTaskListDom === 'function') {
+        normalizeTaskListDom(editor);
+    } else {
+        editor.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+            cb.removeAttribute('disabled');
+        });
+    }
 
     // コードブロックをハイライト
     editor.querySelectorAll('pre code').forEach(block => {

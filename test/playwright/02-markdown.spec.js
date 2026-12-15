@@ -105,6 +105,89 @@ test.describe('Markdown 自動変換テスト', () => {
             const nestedListCount = await app.page.locator('#editor ul ul ul').count();
             expect(nestedListCount).toBeGreaterThan(0);
         });
+
+        test('回帰: タスクリストのチェックボックスと文字の高さが揃い、改行時にカーソルが右側へ配置される', async ({ app }) => {
+            await app.helpers.typeInEditor('[] ddddd');
+            await app.helpers.wait(400);
+
+            // Enter で 2 行目の空タスク項目を作成
+            await app.page.keyboard.press('Enter');
+            await app.helpers.wait(200);
+
+            // 改行直後のキャレットが 2 つ目のチェックボックスより右側にあること
+            const caretCheck = await app.page.evaluate(() => {
+                const items = document.querySelectorAll('#editor li.task-list-item');
+                const secondLi = items[1];
+                if (!secondLi) return null;
+                const cb = secondLi.querySelector('input[type="checkbox"]');
+                const cbRect = cb.getBoundingClientRect();
+                const sel = window.getSelection();
+                const range = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+                const caretRect = range ? range.getBoundingClientRect() : null;
+                return {
+                    itemCount: items.length,
+                    cbRight: cbRect.right,
+                    caretLeft: caretRect ? caretRect.left : -1,
+                    inSecondLi: !!(range && secondLi.contains(range.startContainer)),
+                    afterCheckbox: !!(range && range.startContainer !== cb && range.startContainer.previousSibling === cb),
+                };
+            });
+
+            expect(caretCheck).not.toBeNull();
+            expect(caretCheck.itemCount).toBe(2);
+            expect(caretCheck.inSecondLi).toBe(true);
+            expect(caretCheck.afterCheckbox).toBe(true);
+            expect(caretCheck.caretLeft).toBeGreaterThanOrEqual(caretCheck.cbRight - 1);
+
+            // 2 行目に文字を入力し、1 行目・2 行目の高さ揃えと先頭位置揃えを検証
+            await app.page.keyboard.type('fffff');
+            await app.helpers.wait(200);
+
+            const layoutCheck = await app.page.evaluate(() => {
+                const items = Array.from(document.querySelectorAll('#editor li.task-list-item'));
+                const metrics = items.map(li => {
+                    const cb = li.querySelector('input[type="checkbox"]');
+                    const cbRect = cb.getBoundingClientRect();
+                    const textNode = Array.from(li.childNodes).find(
+                        n => n.nodeType === Node.TEXT_NODE && n.textContent.replace(/\u200B/g, '').trim() !== ''
+                    );
+                    const r = document.createRange();
+                    r.selectNodeContents(textNode);
+                    const textRect = r.getBoundingClientRect();
+                    return {
+                        cbHeight: cbRect.height,
+                        cbCenterY: cbRect.top + cbRect.height / 2,
+                        textCenterY: textRect.top + textRect.height / 2,
+                        textLeft: textRect.left,
+                    };
+                });
+                return {
+                    metrics,
+                    markdown: typeof getMarkdown === 'function' ? getMarkdown() : '',
+                };
+            });
+
+            // チェックボックスと文字の縦中央の差が 3px 以内であること
+            for (const m of layoutCheck.metrics) {
+                expect(Math.abs(m.cbCenterY - m.textCenterY)).toBeLessThanOrEqual(1.5);
+                // フォーム部品の UA 既定 font-size（約11px）ではなく本文サイズ（約16px）基準であること
+                expect(m.cbHeight).toBeGreaterThanOrEqual(15);
+            }
+            // 1 行目と 2 行目のテキスト開始 X 座標が揃っていること（先頭スペース混入なし）
+            expect(Math.abs(layoutCheck.metrics[0].textLeft - layoutCheck.metrics[1].textLeft)).toBeLessThanOrEqual(1);
+            // Markdown 出力に ZWSP が混入せず正しく保存されること
+            expect(layoutCheck.markdown).toContain('- [ ] ddddd');
+            expect(layoutCheck.markdown).toContain('- [ ] fffff');
+            expect(layoutCheck.markdown).not.toContain('\u200B');
+
+            // 3 行目（空項目）を作ってさらに Enter を押すとリストから抜けられること
+            await app.page.keyboard.press('Enter');
+            await app.helpers.wait(100);
+            await app.page.keyboard.press('Enter');
+            await app.helpers.wait(200);
+            const liCountAfterExit = await app.page.locator('#editor li.task-list-item').count();
+            expect(liCountAfterExit).toBe(2);
+        });
     });
 
     test.describe('装飾変換', () => {

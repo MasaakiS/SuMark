@@ -219,7 +219,7 @@ function handleBlockAutoConversion() {
         cb.type = 'checkbox';
         cb.checked = checked;
         li.appendChild(cb);
-        const textNode = document.createTextNode(' ' + content);
+        const textNode = document.createTextNode(content);
         li.appendChild(textNode);
         ul.appendChild(li);
         block.parentNode.replaceChild(ul, block);
@@ -237,7 +237,8 @@ function handleBlockAutoConversion() {
         cb.type = 'checkbox';
         cb.checked = checked;
         li.appendChild(cb);
-        const textNode = document.createTextNode(' ');
+        // Flex コンテナ内でキャレットがチェックボックス左側へ飛ぶのを防ぐため ZWSP を配置
+        const textNode = document.createTextNode('\u200B');
         li.appendChild(textNode);
         ul.appendChild(li);
         block.parentNode.replaceChild(ul, block);

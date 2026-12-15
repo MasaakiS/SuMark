@@ -1366,7 +1366,6 @@ function insertTaskList() {
                 const cb = document.createElement('input');
                 cb.type = 'checkbox';
                 li.appendChild(cb);
-                li.appendChild(document.createTextNode(' '));
                 // ブロックのインラインコンテンツを li へ移動（<br> 保持）
                 while (blk.firstChild) {
                     li.appendChild(blk.firstChild);
@@ -1409,8 +1408,9 @@ function insertTaskList() {
         const cb = document.createElement('input');
         cb.type = 'checkbox';
 
-        // ノーブレークスペースでカーソルが見える幅を確保
-        const textNode = document.createTextNode('\u00A0');
+        // Flex コンテナ内でキャレットがチェックボックス右側へ安定配置されるよう ZWSP を配置
+        // （NBSP だと入力テキストの先頭に不要な空白が残るため）
+        const textNode = document.createTextNode('\u200B');
 
         li.appendChild(cb);
         li.appendChild(textNode);

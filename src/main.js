@@ -1013,6 +1013,9 @@ function setupEventListeners() {
                     : preprocessNotionMarkdown(text);
                 const html = (typeof marked !== 'undefined') ? marked.parse(processed) : processed;
                 createTab(null, file.name, html);
+                if (typeof normalizeTaskListDom === 'function') {
+                    normalizeTaskListDom(editor);
+                }
                 showWarn('ファイルパスを取得できないため、画像が表示されない場合があります。「開く」ボタンをご利用ください。');
             }
         } catch (err) {
@@ -1390,9 +1393,13 @@ async function handlePaste(e) {
             : preprocessNotionMarkdown(text);
         const html = marked.parse(processed);
         document.execCommand('insertHTML', false, html);
-        editor.querySelectorAll('input[type="checkbox"][disabled]').forEach(cb => {
-            cb.removeAttribute('disabled');
-        });
+        if (typeof normalizeTaskListDom === 'function') {
+            normalizeTaskListDom(editor);
+        } else {
+            editor.querySelectorAll('input[type="checkbox"][disabled]').forEach(cb => {
+                cb.removeAttribute('disabled');
+            });
+        }
         if (typeof renderMathBlocks === 'function') {
             renderMathBlocks();
         }

@@ -74,37 +74,69 @@ function configureTurndown() {
         }
     });
 
-    // カスタムルール: チェックボックス付きタスクリスト項目（GFMルールを上書きするため後で登録）
+    // カスタムルール: タスクリスト内の <input type="checkbox"> 単体は空文字にする
+    // （GFMプラグインが [ ] / [x] を本文へ混入させるのを防ぎ、親 LI ルール側で一元出力する）
+    turndownService.addRule('taskListCheckboxInput', {
+        filter: function(node) {
+            return node.nodeName === 'INPUT' &&
+                   (node.getAttribute('type') || '').toLowerCase() === 'checkbox' &&
+                   !!node.closest('li');
+        },
+        replacement: function() {
+            return '';
+        }
+    });
+
+    // カスタムルール: チェックボックス付きタスクリスト項目
+    // Turndown 標準の listItem と同じ再帰インデント方式（親 LI が子の 2 行目以降を +4 字下げ）に統一し、
+    // Loose List（<li><p><input>...</p></li>）や通常リストとの混在ネストでの二重インデント・コードブロック化を防ぐ。
     turndownService.addRule('taskListCheckbox', {
         filter: function(node) {
-            return node.nodeName === 'LI' &&
-                   node.querySelector(':scope > input[type="checkbox"]');
+            if (node.nodeName !== 'LI') return false;
+            return !!(
+                node.querySelector(':scope > input[type="checkbox"]') ||
+                node.querySelector(':scope > p:first-child > input[type="checkbox"]')
+            );
         },
         replacement: function(content, node) {
-            const cb = node.querySelector(':scope > input[type="checkbox"]');
+            const cb = node.querySelector(':scope > input[type="checkbox"]') ||
+                       node.querySelector(':scope > p:first-child > input[type="checkbox"]');
             // property と attribute の両方を確認
-            // property は実行時状態、attribute はシリアライズ後HTMLの状態
-            const checked = cb && (cb.checked || cb.hasAttribute('checked'));
+            const checked = !!(cb && (cb.checked || cb.hasAttribute('checked')));
+            const prefix = checked ? '- [x] ' : '- [ ] ';
 
-            // 内容先頭のチェックボックス記号を除去（GFMが [ ]/[x] を文字として付与するため）
-            let text = content.replace(/^\s*\[([ x])\]\s*/, '').trim();
-            // GFMでは [x]/[ ] の直後に空白が必要
-            // 空項目はゼロ幅スペースを使用（markedは末尾空白/NBSPを無視するため）
-            if (!text) text = '\u200B';
+            // キャレット配置用の ZWSP を除去し、前後の余分な空行を整理
+            const cleaned = content.replace(/\u200B/g, '').replace(/^\n+/, '').replace(/\n+$/, '');
 
-            // ネスト深さを計算（editor内の祖先 <ul>/<ol> 数を数える）
-            let depth = 0;
-            let parent = node.parentElement;
-            while (parent && parent.id !== 'editor') {
-                if (parent.nodeName === 'UL' || parent.nodeName === 'OL') {
-                    depth++;
+            // 先頭が改行だった場合（例: 親タスクの本文が空で子リストのみある場合）も判定できるよう元の先頭を確認
+            const rawNoZwsp = content.replace(/\u200B/g, '');
+            const startsWithNewline = /^\s*\n/.test(rawNoZwsp) && rawNoZwsp.slice(0, rawNoZwsp.indexOf('\n')).trim() === '';
+
+            let head = '';
+            let rest = '';
+            if (startsWithNewline) {
+                head = '\u200B';
+                rest = cleaned;
+            } else {
+                const firstNl = cleaned.indexOf('\n');
+                if (firstNl === -1) {
+                    head = cleaned.trim() || '\u200B';
+                } else {
+                    head = cleaned.slice(0, firstNl).trim() || '\u200B';
+                    rest = cleaned.slice(firstNl + 1).replace(/^\n+/, '');
                 }
-                parent = parent.parentElement;
             }
-            // depth 1 = 最上位（インデントなし）、depth 2 = 1段ネスト（4スペース）
-            const indent = '    '.repeat(Math.max(0, depth - 1));
 
-            return indent + (checked ? '- [x] ' : '- [ ] ') + text + '\n';
+            let body = head;
+            if (rest) {
+                const indentedRest = rest
+                    .split('\n')
+                    .map(line => (line.length > 0 ? '    ' + line : ''))
+                    .join('\n');
+                body += '\n' + indentedRest;
+            }
+
+            return prefix + body + (node.nextElementSibling ? '\n' : '');
         }
     });
 
@@ -461,6 +493,9 @@ function getMarkdown() {
         }
     });
 
+    // シリアライズ前にもタスクリスト DOM を正規形へ統一（Loose List の <p> 包み等を解消）
+    normalizeTaskListDom(clone);
+
     // contenteditable の空段落プレースホルダを除去
     // ブラウザは空ブロックにキャレット用 <br> を入れるため、
     // これがバックスラッシュ改行（\）としてシリアライズされないようにする。
@@ -588,6 +623,100 @@ function normalizeLegacyJapaneseTocNotation(md) {
  * 内部生成時と同じく non-breaking space を補う。
  * @param {HTMLElement} root
  */
+/**
+ * エディタ（または任意のルート要素）内のタスクリスト DOM を唯一の正規形へ統一する。
+ *
+ * 正規形:
+ *   <ul class="contains-task-list">
+ *     <li class="task-list-item"><input type="checkbox">本文...<ul>...</ul></li>
+ *   </ul>
+ *
+ * - marked が Loose List として出力した <li><p><input type="checkbox">...</p></li> の <p> を展開
+ * - disabled 属性を解除してクリック操作を可能にする
+ * - チェックボックス直後の不要な先頭空白・改行を除去し、空項目には ZWSP を補う
+ *
+ * @param {HTMLElement} [root]
+ */
+function normalizeTaskListDom(root) {
+    const target = root || (typeof editor !== 'undefined' ? editor : null);
+    if (!target) return;
+
+    const doc = target.ownerDocument || document;
+
+    target.querySelectorAll('li').forEach(li => {
+        if (li.closest('pre, code')) return;
+
+        const directCb = li.querySelector(':scope > input[type="checkbox"]');
+        const looseCb = !directCb ? li.querySelector(':scope > p:first-child > input[type="checkbox"]') : null;
+        const cb = directCb || looseCb;
+        if (!cb) return;
+
+        cb.removeAttribute('disabled');
+
+        // Loose List: li 直下の <p> を展開して <input> とインライン内容を li 直下へ引き上げる
+        const directParagraphs = Array.from(li.children).filter(el => el.tagName === 'P');
+        if (directParagraphs.length > 0) {
+            directParagraphs.forEach((p, idx) => {
+                // 2 段落目以降は段落区切りとして <br> を挿入して改行を維持
+                if (idx > 0) {
+                    li.insertBefore(doc.createElement('br'), p);
+                }
+                while (p.firstChild) {
+                    li.insertBefore(p.firstChild, p);
+                }
+                p.remove();
+            });
+        }
+
+        // チェックボックスを必ず li の先頭子ノードにする（前に空白テキストノードがあれば除去）
+        while (cb.previousSibling) {
+            if (cb.previousSibling.nodeType === Node.TEXT_NODE && cb.previousSibling.textContent.trim() === '') {
+                cb.previousSibling.remove();
+            } else {
+                break;
+            }
+        }
+
+        // チェックボックス直後の先頭空白・改行を除去（CSS の column-gap で間隔を統一するため）
+        if (cb.nextSibling && cb.nextSibling.nodeType === Node.TEXT_NODE) {
+            cb.nextSibling.textContent = cb.nextSibling.textContent.replace(/^[ \t\r\n]+/, '');
+        }
+
+        // 子リスト（ul/ol）を除いた自身の本文が空かどうかを判定
+        let hasInlineContent = false;
+        for (let n = cb.nextSibling; n; n = n.nextSibling) {
+            if (n.nodeType === Node.ELEMENT_NODE) {
+                if (n.tagName === 'UL' || n.tagName === 'OL') continue;
+                hasInlineContent = true;
+                break;
+            }
+            if (n.nodeType === Node.TEXT_NODE && n.textContent.replace(/[\s\u200B]/g, '') !== '') {
+                hasInlineContent = true;
+                break;
+            }
+        }
+
+        if (!hasInlineContent) {
+            // 既存の空テキストノードがあれば ZWSP に揃え、無ければ cb 直後に挿入
+            if (cb.nextSibling && cb.nextSibling.nodeType === Node.TEXT_NODE) {
+                cb.nextSibling.textContent = '\u200B';
+            } else {
+                li.insertBefore(doc.createTextNode('\u200B'), cb.nextSibling);
+            }
+        }
+
+        li.classList.add('task-list-item');
+        if (li.parentElement && (li.parentElement.tagName === 'UL' || li.parentElement.tagName === 'OL')) {
+            li.parentElement.classList.add('contains-task-list');
+        }
+    });
+
+    // タスクリスト以外のチェックボックスがあれば同様に disabled を解除
+    target.querySelectorAll('input[type="checkbox"][disabled]').forEach(cb => {
+        cb.removeAttribute('disabled');
+    });
+}
+
 function ensureTableCellPlaceholders(root) {
     if (!root) return;
 
@@ -818,10 +947,8 @@ function setMarkdown(md) {
             console.error('[setMarkdown] Exception:', e);
         }
 
-        // チェックボックスを操作可能にする
-        editorEl.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-            cb.removeAttribute('disabled');
-        });
+        // タスクリスト DOM を正規形へ統一し、チェックボックスを操作可能にする
+        normalizeTaskListDom(editorEl);
 
         // コードブロックをハイライト
         editorEl.querySelectorAll('pre code').forEach(block => {

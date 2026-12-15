@@ -328,6 +328,25 @@
     border-color: #3c3f45;
 }
 
+[data-theme="dark"] .markdown-body .task-list-item > input[type="checkbox"],
+[data-theme="dark"] .markdown-body li > input[type="checkbox"],
+[data-theme="dark"] .markdown-body li > p > input[type="checkbox"] {
+    border-color: #6e7681;
+}
+
+[data-theme="dark"] .markdown-body .task-list-item > input[type="checkbox"]:hover,
+[data-theme="dark"] .markdown-body li > input[type="checkbox"]:hover,
+[data-theme="dark"] .markdown-body li > p > input[type="checkbox"]:hover {
+    border-color: #58a6ff;
+}
+
+[data-theme="dark"] .markdown-body .task-list-item > input[type="checkbox"]:checked,
+[data-theme="dark"] .markdown-body li > input[type="checkbox"]:checked,
+[data-theme="dark"] .markdown-body li > p > input[type="checkbox"]:checked {
+    background-color: #2f81f7;
+    border-color: #2f81f7;
+}
+
 /* Atom One Dark equivalent highlight.js tokens */
 [data-theme="dark"] .hljs { color: #abb2bf; background: transparent; }
 [data-theme="dark"] .hljs-comment,

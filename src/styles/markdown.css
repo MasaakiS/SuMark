@@ -678,82 +678,97 @@ body.table-rect-selecting ::selection {
     text-decoration: line-through;
 }
 
-/* Task list styling */
+/* Task list styling
+ * 注意: contenteditable 内の <li> に display: flex を指定すると、
+ *   1) 空タスク項目（ZWSP のみ）で匿名 Flex ボックス幅が 0px になり WebKit でキャレットが描画されない
+ *   2) <strong> / <code> / <a> 等のインライン要素ごとに Flex アイテムが分裂し column-gap の隙間が空く
+ * ため、標準ブロックフロー（display: block + padding-left）＋ 絶対配置チェックボックスで統一する。
+ */
 .markdown-body ul.contains-task-list,
 .markdown-body ul.task-list {
     list-style: none;
     padding-left: 0;
 }
 
-
-.markdown-body .task-list-item {
+.markdown-body .task-list-item,
+.markdown-body li:has(> input[type="checkbox"]),
+.markdown-body li:has(> p > input[type="checkbox"]) {
+    list-style-type: none;
+    display: block;
     position: relative;
     padding-left: 1.6em;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    column-gap: 0.5em;
-    row-gap: 0;
+    min-height: 1.8em;
 }
 
-/* ネストされたリスト（Tabインデント後）はフル幅で改行表示 */
+/* ネストされたリスト（Tabインデント後）は親テキスト開始位置（1.6em）に揃える */
 .markdown-body .task-list-item > ul,
-.markdown-body .task-list-item > ol {
-    flex-basis: 100%;
+.markdown-body .task-list-item > ol,
+.markdown-body li:has(> input[type="checkbox"]) > ul,
+.markdown-body li:has(> input[type="checkbox"]) > ol {
     width: 100%;
     margin-left: 0;
 }
 
-.markdown-body .task-list-item input[type="checkbox"] {
-    position: relative;
+.markdown-body .task-list-item > input[type="checkbox"],
+.markdown-body li > input[type="checkbox"],
+.markdown-body li > p > input[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    /* フォーム部品は UA スタイルで独自の小さい font-size（WebKit: 約11px）を持つため、
+       em 単位を本文基準にするには本文のフォントサイズを継承させる必要がある */
+    font-size: inherit;
+    position: absolute;
     left: 0;
-    top: 0;
-    margin: 0 0.5em 0 0;
-    align-self: flex-start;
-    margin-top: 0.15em;
+    /* (line-height 1.8em - 高さ 1em) / 2 = 0.4em で 1 行目の行ボックス中央に揃える */
+    top: 0.4em;
+    width: 1em;
+    height: 1em;
+    margin: 0;
+    box-sizing: border-box;
+    border: 1.5px solid #6b6b6b;
+    border-radius: 3px;
+    background-color: transparent;
+    cursor: pointer;
     transform: none;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
-/* Defensive: hide bullet for any li containing a checkbox (even if parent lacks contains-task-list) */
-.markdown-body li:has(input[type="checkbox"]) {
-    list-style-type: none;
-    position: relative;
-    padding-left: 1.6em;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    column-gap: 0.5em;
-    row-gap: 0;
+.markdown-body .task-list-item > input[type="checkbox"]:hover,
+.markdown-body li > input[type="checkbox"]:hover,
+.markdown-body li > p > input[type="checkbox"]:hover {
+    border-color: #2383e2;
+}
+
+.markdown-body .task-list-item > input[type="checkbox"]:checked,
+.markdown-body li > input[type="checkbox"]:checked,
+.markdown-body li > p > input[type="checkbox"]:checked {
+    background-color: #2383e2;
+    border-color: #2383e2;
+}
+
+.markdown-body .task-list-item > input[type="checkbox"]:checked::after,
+.markdown-body li > input[type="checkbox"]:checked::after,
+.markdown-body li > p > input[type="checkbox"]:checked::after {
+    content: '';
+    position: absolute;
+    left: 0.27em;
+    top: 0.06em;
+    width: 0.28em;
+    height: 0.56em;
+    border: solid #ffffff;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
 }
 
 /* Keep code block toolbar and pre stacked cleanly inside task items */
 .markdown-body .task-list-item > .code-block-toolbar,
 .markdown-body .task-list-item > pre,
-.markdown-body li:has(input[type="checkbox"]) > .code-block-toolbar,
-.markdown-body li:has(input[type="checkbox"]) > pre {
-    flex: 0 0 100%;
+.markdown-body li:has(> input[type="checkbox"]) > .code-block-toolbar,
+.markdown-body li:has(> input[type="checkbox"]) > pre {
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
     margin-left: 0;
-}
-
-/* ネストされたリスト（Tabインデント後）はフル幅で改行表示 */
-.markdown-body li:has(input[type="checkbox"]) > ul,
-.markdown-body li:has(input[type="checkbox"]) > ol {
-    flex-basis: 100%;
-    width: 100%;
-    margin-left: 0;
-}
-
-.markdown-body li:has(input[type="checkbox"]) > input[type="checkbox"] {
-    position: relative;
-    left: 0;
-    top: 0;
-    margin: 0 0.5em 0 0;
-    align-self: flex-start;
-    margin-top: 0.15em;
-    transform: none;
 }
 
 /* ========== Nested List Styles ========== */
