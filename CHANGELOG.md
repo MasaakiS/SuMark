@@ -2,6 +2,15 @@
 
 すべての重要な変更点をここに記録します。セマンティックバージョニングに従います。
 
+## [v2.0.2] - 2026.12.16
+### 修正
+- 保存時の画像パス・Base64 画像変換（`resolveImagesForSave()`）にコードブロック／インラインコード保護を適用し、置換を関数渡しに統一することで `$` 記号の特殊展開とコードブロック内誤書き換えを防止
+- ブロック自動変換（`handleBlockAutoConversion()`）にも共通の保護領域判定（`isInsideProtectedBlock()`）を適用
+
+### テスト
+- `npm run test:lint`: CSS-JS整合性チェック通過
+- Playwright E2E テスト: `08-roundtrip.spec.js`・`02-markdown.spec.js` 計96件通過（`resolveImagesForSave()` のコード保護・`$` 保持テストを追加）
+
 ## [v2.0.1] - 2026.12.15
 ### 修正
 - コードブロックおよびインラインコード内の `$` 記号（PowerShell 変数など）が数式として誤変換され、`$` が消失・破損する不具合を根本修正

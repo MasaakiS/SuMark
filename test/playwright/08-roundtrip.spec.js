@@ -492,6 +492,29 @@ test.describe('保存・再オープン ラウンドトリップテスト', () =
             const saved = await dumpMarkdown(app.page);
             expect(saved.trim()).toBe(md);
         });
+
+        test('resolveImagesForSave がコードブロック内の画像記法を保護し $ を特殊展開しない', async ({ app }) => {
+            const result = await app.page.evaluate(async () => {
+                const md = [
+                    '![price $& $1](asset://localhost/%2Ftmp%2Fdocs%2Fimages%2Fphoto_%241.png)',
+                    '',
+                    'インライン例: `![sample](asset://localhost/%2Ftmp%2Fdocs%2Fimages%2Finline.png)`',
+                    '',
+                    '```markdown',
+                    '![code-asset](asset://localhost/%2Ftmp%2Fdocs%2Fimages%2Fcode.png)',
+                    '![code-b64](data:image/png;base64,iVBORw0KGgo=)',
+                    '```',
+                ].join('\n');
+                return await resolveImagesForSave(md, '/tmp/docs/note.md');
+            });
+
+            // コード外の asset URL は相対パスへ戻され、$ 記号も壊れない
+            expect(result).toContain('![price $& $1](images/photo_$1.png)');
+            // インラインコード・コードブロック内は一切書き換わらない
+            expect(result).toContain('`![sample](asset://localhost/%2Ftmp%2Fdocs%2Fimages%2Finline.png)`');
+            expect(result).toContain('![code-asset](asset://localhost/%2Ftmp%2Fdocs%2Fimages%2Fcode.png)');
+            expect(result).toContain('![code-b64](data:image/png;base64,iVBORw0KGgo=)');
+        });
     });
 
     // ─────────────────────────────────────────────

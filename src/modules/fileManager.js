@@ -452,12 +452,10 @@ async function resolveImagesForSave(markdown, mdFilePath) {
     const fileDir = normalizedPath.substring(0, lastSlash);
     const mdFileName = normalizedPath.substring(lastSlash + 1).replace(/\.md$/i, '');
 
-    // --- 手順1: asset URL を相対パスへ戻す ---
+    // --- 手順1: asset URL を相対パスへ戻す（コードブロック・インラインコードは保護） ---
     // macOS: asset://localhost/ENCODED_PATH
     // Windows: https://asset.localhost/PATH
     // 両方の形式に対応する
-    const replacements = [];
-
     function assetUrlToAbsPath(url) {
         // macOS形式: asset://localhost/%2Fpath%2Fto%2Ffile
         if (url.startsWith('asset://localhost/')) {
@@ -470,42 +468,51 @@ async function resolveImagesForSave(markdown, mdFilePath) {
         return null;
     }
 
-    // パターン: ![alt](asset://localhost/...) または ![alt](https://asset.localhost/...)
-    const mdAssetRegex = /!\[([^\]]*)\]\(((?:asset:\/\/localhost\/|https:\/\/asset\.localhost\/)[^)]+)\)/g;
-    let match;
-    while ((match = mdAssetRegex.exec(markdown)) !== null) {
-        const fullMatch = match[0];
-        const alt = match[1];
-        const assetUrl = match[2];
-        const absPath = assetUrlToAbsPath(assetUrl);
-        if (absPath && absPath.startsWith(fileDir + '/')) {
-            const relPath = absPath.substring(fileDir.length + 1);
-            replacements.push({ original: fullMatch, replacement: '![' + alt + '](' + relPath + ')' });
+    const applyAssetUrlResolution = (safeMarkdown) => {
+        const replacements = [];
+        let match;
+
+        // パターン: ![alt](asset://localhost/...) または ![alt](https://asset.localhost/...)
+        const mdAssetRegex = /!\[([^\]]*)\]\(((?:asset:\/\/localhost\/|https:\/\/asset\.localhost\/)[^)]+)\)/g;
+        while ((match = mdAssetRegex.exec(safeMarkdown)) !== null) {
+            const fullMatch = match[0];
+            const alt = match[1];
+            const assetUrl = match[2];
+            const absPath = assetUrlToAbsPath(assetUrl);
+            if (absPath && absPath.startsWith(fileDir + '/')) {
+                const relPath = absPath.substring(fileDir.length + 1);
+                replacements.push({ original: fullMatch, replacement: '![' + alt + '](' + relPath + ')' });
+            }
         }
-    }
 
-    // パターン: <img src="asset://localhost/..."> / <img src="https://asset.localhost/...">
-    const htmlAssetRegex = /<img\s+src="((?:asset:\/\/localhost\/|https:\/\/asset\.localhost\/)[^"]*)"\s*alt="([^"]*)"(?:\s*width="(\d+)")?\s*\/?>/g;
-    while ((match = htmlAssetRegex.exec(markdown)) !== null) {
-        const fullMatch = match[0];
-        const assetUrl = match[1];
-        const alt = match[2];
-        const width = match[3];
-        const absPath = assetUrlToAbsPath(assetUrl);
-        if (absPath && absPath.startsWith(fileDir + '/')) {
-            const relPath = absPath.substring(fileDir.length + 1);
-            const widthAttr = width ? ' width="' + width + '"' : '';
-            replacements.push({ original: fullMatch, replacement: '<img src="' + relPath + '" alt="' + alt + '"' + widthAttr + '>' });
+        // パターン: <img src="asset://localhost/..."> / <img src="https://asset.localhost/...">
+        const htmlAssetRegex = /<img\s+src="((?:asset:\/\/localhost\/|https:\/\/asset\.localhost\/)[^"]*)"\s*alt="([^"]*)"(?:\s*width="(\d+)")?\s*\/?>/g;
+        while ((match = htmlAssetRegex.exec(safeMarkdown)) !== null) {
+            const fullMatch = match[0];
+            const assetUrl = match[1];
+            const alt = match[2];
+            const width = match[3];
+            const absPath = assetUrlToAbsPath(assetUrl);
+            if (absPath && absPath.startsWith(fileDir + '/')) {
+                const relPath = absPath.substring(fileDir.length + 1);
+                const widthAttr = width ? ' width="' + width + '"' : '';
+                replacements.push({ original: fullMatch, replacement: '<img src="' + relPath + '" alt="' + alt + '"' + widthAttr + '>' });
+            }
         }
-    }
 
-    // 先に asset URL 置換を適用
-    let result = markdown;
-    for (const r of replacements) {
-        result = result.replace(r.original, r.replacement);
-    }
+        // 置換を適用（$ の特殊解釈を防ぐため関数渡し）
+        let replaced = safeMarkdown;
+        for (const r of replacements) {
+            replaced = replaced.replace(r.original, () => r.replacement);
+        }
+        return replaced;
+    };
 
-    // --- 手順2: Base64画像（貼り付け由来）をファイル保存 ---
+    let result = (typeof transformOutsideCodeBlocks === 'function')
+        ? transformOutsideCodeBlocks(markdown, applyAssetUrlResolution, { protectInlineCode: true })
+        : applyAssetUrlResolution(markdown);
+
+    // --- 手順2: Base64画像（貼り付け由来）をファイル保存（コードブロック・インラインコードは保護） ---
     // 新規画像の保存先ディレクトリを決定
     let imageDir = null;
 
@@ -523,23 +530,69 @@ async function resolveImagesForSave(markdown, mdFilePath) {
             } catch (e) { /* ignore */ }
         }
     }
-    // Markdown内の既存相対画像パスから推定
+    // Markdown内の既存相対画像パスから推定（コードブロック外のみ対象）
     if (!imageDir) {
-        const existingImgMatch = result.match(/!\[[^\]]*\]\(([^)]+\/)[^/]+\.[a-zA-Z]+\)/);
-        if (existingImgMatch) {
-            const relDir = existingImgMatch[1].replace(/\/$/, '');
+        let existingRelDir = null;
+        const findExistingImgDir = (safeMarkdown) => {
+            const existingImgMatch = safeMarkdown.match(/!\[[^\]]*\]\(([^)]+\/)[^/]+\.[a-zA-Z]+\)/);
+            if (existingImgMatch) {
+                existingRelDir = existingImgMatch[1].replace(/\/$/, '');
+            }
+            return safeMarkdown;
+        };
+        if (typeof transformOutsideCodeBlocks === 'function') {
+            transformOutsideCodeBlocks(result, findExistingImgDir, { protectInlineCode: true });
+        } else {
+            findExistingImgDir(result);
+        }
+        if (existingRelDir) {
             try {
-                if (await exists(fileDir + '/' + relDir)) { imageDir = relDir; }
+                if (await exists(fileDir + '/' + existingRelDir)) { imageDir = existingRelDir; }
             } catch (e) { /* ignore */ }
         }
     }
     if (!imageDir) { imageDir = 'images'; }
 
-    // Base64画像（貼り付け由来）を抽出
+    // Base64画像（貼り付け由来）をコードブロック外からのみ抽出
     const mdImgRegex = /!\[([^\]]*)\]\(data:(image\/[a-zA-Z+]+);base64,([A-Za-z0-9+/=\s]+)\)/g;
     // HTML画像正規表現: 属性順が異なっても拾える柔軟パターン
     // 例: <img ... src="data:image/...;base64,..." ... alt="..." ...>
     const htmlImgRegex = /<img[^>]*src="data:(image\/[a-zA-Z+]+);base64,([A-Za-z0-9+/=\s]+)"[^>]*alt="([^"]*)"[^>]*>/g;
+
+    const mdBase64Candidates = [];
+    const htmlBase64Candidates = [];
+    const collectBase64Candidates = (safeMarkdown) => {
+        let m;
+        while ((m = mdImgRegex.exec(safeMarkdown)) !== null) {
+            mdBase64Candidates.push({
+                fullMatch: m[0],
+                alt: m[1],
+                mime: m[2],
+                base64Data: m[3].replace(/\s/g, ''),
+            });
+        }
+        while ((m = htmlImgRegex.exec(safeMarkdown)) !== null) {
+            const widthMatch = m[0].match(/width="(\d+)"/);
+            htmlBase64Candidates.push({
+                fullMatch: m[0],
+                mime: m[1],
+                base64Data: m[2].replace(/\s/g, ''),
+                alt: m[3],
+                width: widthMatch ? widthMatch[1] : null,
+            });
+        }
+        return safeMarkdown;
+    };
+
+    if (typeof transformOutsideCodeBlocks === 'function') {
+        transformOutsideCodeBlocks(result, collectBase64Candidates, { protectInlineCode: true });
+    } else {
+        collectBase64Candidates(result);
+    }
+
+    if (mdBase64Candidates.length === 0 && htmlBase64Candidates.length === 0) {
+        return result;
+    }
 
     // 既存ファイルを走査して上書きを回避
     let imgCounter = 0;
@@ -559,40 +612,46 @@ async function resolveImagesForSave(markdown, mdFilePath) {
     } catch (e) { /* 失敗時は0から開始 */ }
     const base64Replacements = [];
 
-    while ((match = mdImgRegex.exec(result)) !== null) {
+    for (const item of mdBase64Candidates) {
         imgCounter++;
-        const fullMatch = match[0];
-        const alt = match[1];
-        const mime = match[2];
-        const base64Data = match[3].replace(/\s/g, '');
-        const ext = mimeToExt(mime);
-        const fileName = generateImageFileName(alt, imgCounter, ext);
+        const ext = mimeToExt(item.mime);
+        const fileName = generateImageFileName(item.alt, imgCounter, ext);
         try {
-            await saveImageFile(fileDir, imageDir, fileName, base64Data);
-            base64Replacements.push({ original: fullMatch, replacement: '![' + alt + '](' + imageDir + '/' + fileName + ')' });
+            await saveImageFile(fileDir, imageDir, fileName, item.base64Data);
+            base64Replacements.push({
+                original: item.fullMatch,
+                replacement: '![' + item.alt + '](' + imageDir + '/' + fileName + ')',
+            });
         } catch (err) { console.warn('Failed to save image:', fileName, err); }
     }
 
-    while ((match = htmlImgRegex.exec(result)) !== null) {
+    for (const item of htmlBase64Candidates) {
         imgCounter++;
-        const fullMatch = match[0];
-        const mime = match[1];
-        const base64Data = match[2].replace(/\s/g, '');
-        const alt = match[3];
-        // width 属性があれば fullMatch から抽出（正規表現では未捕捉）
-        const widthMatch = fullMatch.match(/width="(\d+)"/);
-        const width = widthMatch ? widthMatch[1] : null;
-        const ext = mimeToExt(mime);
-        const fileName = generateImageFileName(alt, imgCounter, ext);
+        const ext = mimeToExt(item.mime);
+        const fileName = generateImageFileName(item.alt, imgCounter, ext);
         try {
-            await saveImageFile(fileDir, imageDir, fileName, base64Data);
-            const widthAttr = width ? ' width="' + width + '"' : '';
-            base64Replacements.push({ original: fullMatch, replacement: '<img src="' + imageDir + '/' + fileName + '" alt="' + alt + '"' + widthAttr + '>' });
+            await saveImageFile(fileDir, imageDir, fileName, item.base64Data);
+            const widthAttr = item.width ? ' width="' + item.width + '"' : '';
+            base64Replacements.push({
+                original: item.fullMatch,
+                replacement: '<img src="' + imageDir + '/' + fileName + '" alt="' + item.alt + '"' + widthAttr + '>',
+            });
         } catch (err) { console.warn('Failed to save image:', fileName, err); }
     }
 
-    for (const r of base64Replacements) {
-        result = result.replace(r.original, r.replacement);
+    if (base64Replacements.length === 0) {
+        return result;
     }
-    return result;
+
+    const applyBase64Replacements = (safeMarkdown) => {
+        let replaced = safeMarkdown;
+        for (const r of base64Replacements) {
+            replaced = replaced.replace(r.original, () => r.replacement);
+        }
+        return replaced;
+    };
+
+    return (typeof transformOutsideCodeBlocks === 'function')
+        ? transformOutsideCodeBlocks(result, applyBase64Replacements, { protectInlineCode: true })
+        : applyBase64Replacements(result);
 }

@@ -1,6 +1,6 @@
 {
   "name": "sumark",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "SuMark - A powerful WYSIWYG Markdown editor",
   "main": "src/index.html",
   "engines": {

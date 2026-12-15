@@ -122,6 +122,11 @@ function handleBlockAutoConversion() {
     }
 
     const range = sel.getRangeAt(0);
+    // コードブロック・インラインコード・Frontmatter・数式等の保護領域ではブロック変換しない
+    if (typeof isInsideProtectedBlock === 'function' && isInsideProtectedBlock(range.startContainer, editor)) {
+        return;
+    }
+
     const block = getParentBlock(range.startContainer);
     if (!block || block === editor) {
         console.log('[DEBUG] handleBlockAutoConversion: no valid block found');
