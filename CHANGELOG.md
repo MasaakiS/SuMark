@@ -2,6 +2,20 @@
 
 すべての重要な変更点をここに記録します。セマンティックバージョニングに従います。
 
+## [v2.0.1] - 2026.12.15
+### 修正
+- コードブロックおよびインラインコード内の `$` 記号（PowerShell 変数など）が数式として誤変換され、`$` が消失・破損する不具合を根本修正
+  - 数式パースを `marked` のカスタム拡張（`configureMarkedMathExtension()`）へ移行し、コードブロック・インラインコード・エスケープを構文解析段階で自動除外
+  - `renderMathBlocks()` のテキストノード正規表現スキャンを廃止し、`data-math` 付きコンテナのみを KaTeX 描画するよう改善
+- Markdown 読み込み／保存時の正規表現前処理がコードブロック内部を書き換えてしまう問題を根本対策
+  - コードブロック保護ヘルパー `transformOutsideCodeBlocks()` と統一前処理 `preprocessMarkdownForMarked()` を導入し、タスクリスト正規化・インデント `-` 補正・Notion テーブル前処理・TOC 正規化・テーブル区切り正規化・相対画像/CSV リンク解決を保護下で一元実行
+  - `fileManager.js` / `sessionRecovery.js` / `main.js` に分散していた重複前処理を整理し、DOM 保護領域判定（`isInsideProtectedBlock()`）を共通化
+
+### テスト
+- `npm run test:lint`: CSS-JS整合性チェック通過
+- Playwright E2E テスト: 276件通過、1件スキップ
+  - `test/playwright/08-roundtrip.spec.js`: PowerShell コードブロック・インラインコード内の `$` 保持およびコードブロック内 Markdown 記法の不変性回帰テストを追加（64件通過）
+
 ## [v2.0.0] - 2026.12.11
 ### 追加
 - 最近開いたファイル履歴 & クイックオープン機能を追加

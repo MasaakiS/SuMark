@@ -68,14 +68,8 @@ async function readAndPrepareMarkdownFile(normalizedFilePath) {
         console.warn('[DEBUG readAndPrepareMarkdownFile] CSV link resolution failed (non-critical):', err.message);
     }
 
-    // Notion エクスポート形式の複数行テーブルセルを正規化
-    contents = preprocessNotionMarkdown(contents);
-
-    // GFMタスク項目は [x]/[ ] の後ろに空白が必要
-    contents = contents.replace(/^(\s*[-*+]\s+\[[ xX]\])([^\s]|$)/gm, '$1 $2');
-    // 空タスク項目は ZWSP を入れて marked のタスク判定を維持
-    contents = contents.replace(/^(\s*[-*+]\s+\[[ xX]\])\s*$/gm, '$1 \u200B');
-
+    // タスクリスト正規化・Notion テーブル前処理等は setMarkdown() 内の
+    // preprocessMarkdownForMarked() でコードブロック保護下に一元実行する
     return contents;
 }
 
@@ -167,146 +161,137 @@ function resolveRelativeImages(markdown, fileDir) {
     fileDir = fileDir.replace(/\/$/, '');
     console.log('[DEBUG resolveRelativeImages] fileDir:', fileDir);
 
-    // コードフェンス/インラインコード内のMarkdown記法は文字列として扱う。
-    // その範囲は相対画像変換の対象外にする。
-    function collectCodeRanges(text) {
-        const ranges = [];
+    // コードフェンス（``` / ~~~）およびインラインコード内の Markdown 記法は
+    // 共通ヘルパー transformOutsideCodeBlocks() で保護し、非コード領域のみを変換する。
+    const applyImageResolution = (safeMarkdown) => {
+        // URL内の入れ子括弧に対応（Notion書き出しなど）
+        const imgRegex = /!\[([^\]]*)\]\(([^)]*(?:\([^)]*\)[^)]*)*)\)/g;
+        let match;
+        const replacements = [];
 
-        const fencedRegex = /```[\s\S]*?```/g;
-        let m;
-        while ((m = fencedRegex.exec(text)) !== null) {
-            ranges.push({ start: m.index, end: m.index + m[0].length });
-        }
+        while ((match = imgRegex.exec(safeMarkdown)) !== null) {
+            const fullMatch = match[0];
+            const alt = match[1];
+            const rawPath = match[2];
 
-        const inlineRegex = /`[^`\n]*`/g;
-        while ((m = inlineRegex.exec(text)) !== null) {
-            ranges.push({ start: m.index, end: m.index + m[0].length });
-        }
+            console.log('[DEBUG resolveRelativeImages] matched image:', fullMatch, 'rawPath:', rawPath);
 
-        ranges.sort((a, b) => a.start - b.start);
-        return ranges;
-    }
-
-    function isInCodeRange(index, ranges) {
-        return ranges.some(r => index >= r.start && index < r.end);
-    }
-
-    const codeRanges = collectCodeRanges(markdown);
-
-    // URL内の入れ子括弧に対応（Notion書き出しなど）
-    const imgRegex = /!\[([^\]]*)\]\(([^)]*(?:\([^)]*\)[^)]*)*)\)/g;
-    let match;
-    const replacements = [];
-
-    while ((match = imgRegex.exec(markdown)) !== null) {
-        const fullMatch = match[0];
-        const alt = match[1];
-        const rawPath = match[2];
-
-        if (isInCodeRange(match.index, codeRanges)) {
-            continue;
-        }
-
-        console.log('[DEBUG resolveRelativeImages] matched image:', fullMatch, 'rawPath:', rawPath);
-
-        // data URI / http(s) / 絶対パス / 既変換のasset URLは除外
-        if (rawPath.startsWith('data:') || rawPath.startsWith('http://') ||
-            rawPath.startsWith('https://') || rawPath.startsWith('/') ||
-            rawPath.startsWith('asset://')) {
-            console.log('[DEBUG resolveRelativeImages] skipping:', rawPath);
-            continue;
-        }
-
-        // パスをURLデコード（Notion書き出しはURLエンコードされる）
-        let decodedPath;
-        try {
-            decodedPath = decodeURIComponent(rawPath);
-        } catch (e) {
-            decodedPath = rawPath;
-        }
-
-        // デコード後パスの区切り文字を正規化
-        decodedPath = decodedPath.replace(/\\/g, '/');
-        console.log('[DEBUG resolveRelativeImages] decodedPath:', decodedPath);
-
-        // 絶対パスへ解決して asset URL に変換
-        const absolutePath = fileDir + '/' + decodedPath;
-        console.log('[DEBUG resolveRelativeImages] absolutePath:', absolutePath);
-        try {
-            const assetUrl = testConvertFileSrc(absolutePath);
-            console.log('[DEBUG resolveRelativeImages] assetUrl result:', assetUrl);
-            if (assetUrl) {
-                replacements.push({
-                    original: fullMatch,
-                    replacement: '![' + alt + '](' + assetUrl + ')'
-                });
-                console.log('[DEBUG resolveRelativeImages] replacement added');
-            } else {
-                console.warn('convertFileSrc returned empty/null for path:', absolutePath);
+            // data URI / http(s) / 絶対パス / 既変換のasset URLは除外
+            if (rawPath.startsWith('data:') || rawPath.startsWith('http://') ||
+                rawPath.startsWith('https://') || rawPath.startsWith('/') ||
+                rawPath.startsWith('asset://')) {
+                console.log('[DEBUG resolveRelativeImages] skipping:', rawPath);
+                continue;
             }
-        } catch (err) {
-            console.warn('Could not convert to asset URL for path:', absolutePath, 'Error:', err.message);
-        }
-    }
 
-    // 追加対応: 相対パスの HTML <img> タグも変換（width付き画像保存時など）
-    const htmlImgRegex = /<img[^>]*src="([^"]+)"[^>]*>/gi;
-    while ((match = htmlImgRegex.exec(markdown)) !== null) {
-        const fullMatch = match[0];
-        const rawPath = match[1];
-
-        if (isInCodeRange(match.index, codeRanges)) {
-            continue;
-        }
-
-        // 絶対URL / data / 既存asset は除外
-        if (rawPath.startsWith('data:') || rawPath.startsWith('http://') ||
-            rawPath.startsWith('https://') || rawPath.startsWith('/') ||
-            rawPath.startsWith('asset://')) {
-            continue;
-        }
-
-        let decodedPath;
-        try {
-            decodedPath = decodeURIComponent(rawPath);
-        } catch (e) {
-            decodedPath = rawPath;
-        }
-
-        decodedPath = decodedPath.replace(/\\/g, '/');
-        const absolutePath = fileDir + '/' + decodedPath;
-
-        try {
-            const assetUrl = testConvertFileSrc(absolutePath);
-            if (assetUrl) {
-                const replaced = fullMatch.replace(`src="${rawPath}"`, `src="${assetUrl}"`);
-                replacements.push({ original: fullMatch, replacement: replaced });
+            // パスをURLデコード（Notion書き出しはURLエンコードされる）
+            let decodedPath;
+            try {
+                decodedPath = decodeURIComponent(rawPath);
+            } catch (e) {
+                decodedPath = rawPath;
             }
-        } catch (err) {
-            console.warn('Could not convert HTML image path to asset URL:', absolutePath, 'Error:', err.message);
-        }
-    }
 
-    // 置換を適用
-    let result = markdown;
-    for (const r of replacements) {
-        result = result.replace(r.original, r.replacement);
+            // デコード後パスの区切り文字を正規化
+            decodedPath = decodedPath.replace(/\\/g, '/');
+            console.log('[DEBUG resolveRelativeImages] decodedPath:', decodedPath);
+
+            // 絶対パスへ解決して asset URL に変換
+            const absolutePath = fileDir + '/' + decodedPath;
+            console.log('[DEBUG resolveRelativeImages] absolutePath:', absolutePath);
+            try {
+                const assetUrl = testConvertFileSrc(absolutePath);
+                console.log('[DEBUG resolveRelativeImages] assetUrl result:', assetUrl);
+                if (assetUrl) {
+                    replacements.push({
+                        original: fullMatch,
+                        replacement: '![' + alt + '](' + assetUrl + ')'
+                    });
+                    console.log('[DEBUG resolveRelativeImages] replacement added');
+                } else {
+                    console.warn('convertFileSrc returned empty/null for path:', absolutePath);
+                }
+            } catch (err) {
+                console.warn('Could not convert to asset URL for path:', absolutePath, 'Error:', err.message);
+            }
+        }
+
+        // 追加対応: 相対パスの HTML <img> タグも変換（width付き画像保存時など）
+        const htmlImgRegex = /<img[^>]*src="([^"]+)"[^>]*>/gi;
+        while ((match = htmlImgRegex.exec(safeMarkdown)) !== null) {
+            const fullMatch = match[0];
+            const rawPath = match[1];
+
+            // 絶対URL / data / 既存asset は除外
+            if (rawPath.startsWith('data:') || rawPath.startsWith('http://') ||
+                rawPath.startsWith('https://') || rawPath.startsWith('/') ||
+                rawPath.startsWith('asset://')) {
+                continue;
+            }
+
+            let decodedPath;
+            try {
+                decodedPath = decodeURIComponent(rawPath);
+            } catch (e) {
+                decodedPath = rawPath;
+            }
+
+            decodedPath = decodedPath.replace(/\\/g, '/');
+            const absolutePath = fileDir + '/' + decodedPath;
+
+            try {
+                const assetUrl = testConvertFileSrc(absolutePath);
+                if (assetUrl) {
+                    const replaced = fullMatch.replace(`src="${rawPath}"`, () => `src="${assetUrl}"`);
+                    replacements.push({ original: fullMatch, replacement: replaced });
+                }
+            } catch (err) {
+                console.warn('Could not convert HTML image path to asset URL:', absolutePath, 'Error:', err.message);
+            }
+        }
+
+        // 置換を適用（$ の特殊解釈を防ぐため関数渡し）
+        let result = safeMarkdown;
+        for (const r of replacements) {
+            result = result.replace(r.original, () => r.replacement);
+        }
+        console.log('[DEBUG resolveRelativeImages] final result has', replacements.length, 'replacements');
+        return result;
+    };
+
+    if (typeof transformOutsideCodeBlocks === 'function') {
+        return transformOutsideCodeBlocks(markdown, applyImageResolution, { protectInlineCode: true });
     }
-    console.log('[DEBUG resolveRelativeImages] final result has', replacements.length, 'replacements');
-    return result;
+    return applyImageResolution(markdown);
 }
 
 // Markdown内の相対CSVリンクをインライン表へ変換
 async function resolveRelativeCsvLinks(markdown, fileDir) {
-    // .csvリンクを抽出（URL内の入れ子括弧にも対応）
+    // .csvリンクを抽出（URL内の入れ子括弧にも対応、コードブロック/インラインコードは除外）
     const linkRegex = /\[([^\]]*)\]\(([^)]*(?:\([^)]*\)[^)]*)*\.csv)\)/g;
-    let match;
-    const replacements = [];
+    const candidates = [];
 
-    while ((match = linkRegex.exec(markdown)) !== null) {
-        const fullMatch = match[0];
-        const linkText = match[1];
-        const rawPath = match[2];
+    const collectCandidates = (safeMarkdown) => {
+        let match;
+        while ((match = linkRegex.exec(safeMarkdown)) !== null) {
+            candidates.push({
+                fullMatch: match[0],
+                linkText: match[1],
+                rawPath: match[2],
+            });
+        }
+        return safeMarkdown;
+    };
+
+    if (typeof transformOutsideCodeBlocks === 'function') {
+        transformOutsideCodeBlocks(markdown, collectCandidates, { protectInlineCode: true });
+    } else {
+        collectCandidates(markdown);
+    }
+
+    const replacements = [];
+    for (const c of candidates) {
+        const { fullMatch, linkText, rawPath } = c;
 
         // http(s) と絶対パスは対象外
         if (rawPath.startsWith('http://') || rawPath.startsWith('https://') || rawPath.startsWith('/')) {
@@ -334,11 +319,22 @@ async function resolveRelativeCsvLinks(markdown, fileDir) {
         }
     }
 
-    let result = markdown;
-    for (const r of replacements) {
-        result = result.replace(r.original, r.replacement);
+    if (replacements.length === 0) {
+        return markdown;
     }
-    return result;
+
+    const applyReplacements = (safeMarkdown) => {
+        let result = safeMarkdown;
+        for (const r of replacements) {
+            result = result.replace(r.original, () => r.replacement);
+        }
+        return result;
+    };
+
+    if (typeof transformOutsideCodeBlocks === 'function') {
+        return transformOutsideCodeBlocks(markdown, applyReplacements, { protectInlineCode: true });
+    }
+    return applyReplacements(markdown);
 }
 
 function normalizeFilename(filename) {

@@ -445,13 +445,9 @@ function handleInlineAutoConversion() {
     const textNode = range.startContainer;
     if (textNode.nodeType !== Node.TEXT_NODE) return;
 
-    // コードブロック内（<pre><code>）では変換しない
-    let ancestor = textNode.parentNode;
-    while (ancestor && ancestor !== editor) {
-        if (ancestor.tagName === 'PRE' || (ancestor.tagName === 'CODE' && ancestor.parentNode && ancestor.parentNode.tagName === 'PRE')) {
-            return;
-        }
-        ancestor = ancestor.parentNode;
+    // コードブロック・インラインコード・Frontmatter・数式等の保護領域では変換しない
+    if (typeof isInsideProtectedBlock === 'function' && isInsideProtectedBlock(textNode, editor)) {
+        return;
     }
 
     const text = textNode.textContent;

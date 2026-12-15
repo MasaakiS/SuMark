@@ -386,15 +386,111 @@ test.describe('保存・再オープン ラウンドトリップテスト', () =
     // インライン数式 (KaTeX)
     // ─────────────────────────────────────────────
     test.describe('数式', () => {
-        test('インライン数式が Markdown として保持される', async ({ app }) => {
-            // setMarkdown() は marked.parse() を使うが KaTeX のリアルタイムレンダリングは
-            // ユーザー入力時にのみ行われるため、DOM の .math-inline ではなく
-            // getMarkdown() で返る Markdown テキストに $ が含まれることを検証する
+        test('インライン数式が KaTeX 描画され Markdown として保持される', async ({ app }) => {
             const md = '数式: $E=mc^2$ です';
             await loadMarkdown(app.page, md);
+
+            const mathCount = await app.page.locator('#editor .math-inline').count();
+            expect(mathCount).toBe(1);
+
             const saved = await dumpMarkdown(app.page);
-            // $ 記法が Markdown に残っているかチェック
-            expect(saved).toContain('$');
+            expect(saved).toContain('$E=mc^2$');
+        });
+
+        test('ブロック数式（複数行・レガシー形式）が KaTeX 描画され保持される', async ({ app }) => {
+            const md = [
+                '$$',
+                'a^2 + b^2 = c^2',
+                '$$',
+                '',
+                '$',
+                'x + y = z',
+                '$$',
+            ].join('\n');
+            await loadMarkdown(app.page, md);
+
+            const displayCount = await app.page.locator('#editor .math-display').count();
+            expect(displayCount).toBe(2);
+
+            const saved = await dumpMarkdown(app.page);
+            expect(saved).toContain('a^2 + b^2 = c^2');
+            expect(saved).toContain('x + y = z');
+        });
+    });
+
+    // ─────────────────────────────────────────────
+    // コードブロック不変性（正規表現前処理・数式誤変換の防止）
+    // ─────────────────────────────────────────────
+    test.describe('コードブロック不変性', () => {
+        test('PowerShell コードブロック内の $ 変数が数式誤変換されず完全保持される', async ({ app }) => {
+            const codeLines = [
+                '$a = $b + $c',
+                '$foo = "bar"',
+                'Write-Host "$foo $a"',
+                'if ($x -eq $y) { Write-Output $$ }',
+                '$',
+                '$nested = 1',
+                '$$',
+            ];
+            const md = '```powershell\n' + codeLines.join('\n') + '\n```';
+
+            await loadMarkdown(app.page, md);
+
+            // コードブロック内に数式要素が生成されていないこと
+            const mathInCode = await app.page.locator('#editor pre .math-inline, #editor pre .math-display').count();
+            expect(mathInCode).toBe(0);
+
+            // 表示テキストと保存結果が 1 文字も変わらず保持されること
+            const codeText = await app.page.locator('#editor pre code').first().textContent();
+            expect(codeText.trim()).toBe(codeLines.join('\n'));
+
+            const saved = await dumpMarkdown(app.page);
+            expect(saved.trim()).toBe(md);
+        });
+
+        test('インラインコード内の複数 $ が数式誤変換されず保持される', async ({ app }) => {
+            const md = 'PowerShell 変数: `$a = $b + $c` と数式 $E=mc^2$';
+
+            await loadMarkdown(app.page, md);
+
+            // コード外の数式だけ 1 件描画され、インラインコード内は数式化されないこと
+            const inlineCodeMath = await app.page.locator('#editor code .math-inline, #editor code .math-display').count();
+            expect(inlineCodeMath).toBe(0);
+            const outerMath = await app.page.locator('#editor .math-inline').count();
+            expect(outerMath).toBe(1);
+
+            const codeText = await app.page.locator('#editor code').first().textContent();
+            expect(codeText).toBe('$a = $b + $c');
+
+            const saved = await dumpMarkdown(app.page);
+            expect(saved).toContain('`$a = $b + $c`');
+            expect(saved).toContain('$E=mc^2$');
+        });
+
+        test('コードブロック内の Markdown 記法が前処理正規表現で改変されない', async ({ app }) => {
+            const codeLines = [
+                '- [x]no-space-task',
+                '- [ ]',
+                '    -',
+                '| col1 | col2',
+                'line2 |',
+                '|---|---|',
+                '##目次',
+                '1．［項目］（#見出し）',
+                '$x + y = z$',
+                '$$',
+                'a = b',
+                '$$',
+            ];
+            const md = '```markdown\n' + codeLines.join('\n') + '\n```';
+
+            await loadMarkdown(app.page, md);
+
+            const mathInCode = await app.page.locator('#editor pre .math-inline, #editor pre .math-display').count();
+            expect(mathInCode).toBe(0);
+
+            const saved = await dumpMarkdown(app.page);
+            expect(saved.trim()).toBe(md);
         });
     });
 

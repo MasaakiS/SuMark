@@ -1,11 +1,122 @@
 /**
- * mathRender.js - KaTeX Math Rendering
+ * mathRender.js - KaTeX Math Rendering & marked.js Math Extension
  *
- * renderMathBlocks() を提供する。
- * グローバル依存: editor (DOM), katex (KaTeX library)
+ * - configureMarkedMathExtension(): marked v15 のカスタム拡張として
+ *   ブロック数式（$$...$$）およびインライン数式（$...$）を構文解析段階で処理する。
+ *   これによりコードブロック・インラインコード・エスケープ（\$）は marked 自身が
+ *   自動的に除外するため、PowerShell 変数等の誤変換が構造的に発生しない。
+ * - renderMathBlocks(): DOM 上の .math-display[data-math] / .math-inline[data-math]
+ *   要素を KaTeX で描画する（DOMPurify 通過後・タブ復元後の再描画にも対応）。
  *
- * Phase 1-4 で src/main.js から分離。
+ * グローバル依存: editor (DOM), katex (KaTeX library), marked (marked.js), DOMPurify
  */
+
+let markedMathExtensionRegistered = false;
+
+/**
+ * data-math 属性値用に HTML 特殊文字および改行をエスケープする
+ * @param {string} value
+ * @returns {string}
+ */
+function escapeMathAttribute(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\r?\n/g, '&#10;');
+}
+
+/**
+ * marked.js に数式トークナイザ拡張（ブロック数式・インライン数式）を登録する。
+ * 複数回呼ばれても 1 度だけ登録される。
+ */
+function configureMarkedMathExtension() {
+    if (markedMathExtensionRegistered) return;
+    if (typeof marked === 'undefined' || typeof marked.use !== 'function') return;
+
+    const mathBlockExtension = {
+        name: 'mathBlock',
+        level: 'block',
+        start(src) {
+            const match = src.match(/(?:^|\n)\$\$?/);
+            if (!match) return undefined;
+            return match.index + (match[0].startsWith('\n') ? 1 : 0);
+        },
+        tokenizer(src) {
+            // 標準ブロック数式: $$...$$（単一行・複数行）
+            const displayMatch = src.match(/^\$\$([\s\S]+?)\$\$[ \t]*(?:\r?\n|$)/);
+            if (displayMatch) {
+                return {
+                    type: 'mathBlock',
+                    raw: displayMatch[0],
+                    text: displayMatch[1],
+                };
+            }
+
+            // レガシー互換: 単独行 "$" で始まり単独行 "$$" で終わるブロック数式
+            const legacyMatch = src.match(/^\$[ \t]*\r?\n([\s\S]+?)\r?\n\$\$[ \t]*(?:\r?\n|$)/);
+            if (legacyMatch) {
+                return {
+                    type: 'mathBlock',
+                    raw: legacyMatch[0],
+                    text: legacyMatch[1],
+                };
+            }
+
+            return undefined;
+        },
+        renderer(token) {
+            const escaped = escapeMathAttribute(token.text);
+            return `<div class="math-display" data-math="${escaped}" contenteditable="false"></div>\n`;
+        },
+    };
+
+    const mathInlineExtension = {
+        name: 'mathInline',
+        level: 'inline',
+        start(src) {
+            const idx = src.indexOf('$');
+            return idx >= 0 ? idx : undefined;
+        },
+        tokenizer(src) {
+            // 段落内に埋め込まれた $$...$$ 表示数式
+            const inlineDisplayMatch = src.match(/^\$\$([^$\n]+?)\$\$/);
+            if (inlineDisplayMatch) {
+                return {
+                    type: 'mathInline',
+                    raw: inlineDisplayMatch[0],
+                    text: inlineDisplayMatch[1],
+                    displayMode: true,
+                };
+            }
+
+            // 標準インライン数式: $...$（$$ や改行またぎは除外、\$ エスケープを許容）
+            const inlineMatch = src.match(/^\$(?!\$)((?:\\\$|[^$\n])+?)\$(?!\$)/);
+            if (inlineMatch) {
+                return {
+                    type: 'mathInline',
+                    raw: inlineMatch[0],
+                    text: inlineMatch[1],
+                    displayMode: false,
+                };
+            }
+
+            return undefined;
+        },
+        renderer(token) {
+            const escaped = escapeMathAttribute(token.text);
+            if (token.displayMode) {
+                return `<div class="math-display" data-math="${escaped}" contenteditable="false"></div>`;
+            }
+            return `<span class="math-inline" data-math="${escaped}" contenteditable="false"></span>`;
+        },
+    };
+
+    marked.use({ extensions: [mathBlockExtension, mathInlineExtension] });
+    markedMathExtensionRegistered = true;
+}
 
 // ========== KaTeX Math Rendering ==========
 function renderKatexToString(math, options) {
@@ -20,186 +131,41 @@ function renderKatexToString(math, options) {
 }
 
 /**
- * Render all math expressions in the editor.
- * This is called after loading a Markdown file to convert $$...$$ and $...$ to rendered math.
+ * エディタ内の数式コンテナ（.math-display[data-math], .math-inline[data-math]）を
+ * KaTeX で描画する。テキストノードの正規表現スキャンは行わない。
+ * @param {HTMLElement} [root]
  */
-function renderMathBlocks() {
-    if (typeof katex === 'undefined') {
+function renderMathBlocks(root) {
+    const target = root || (typeof editor !== 'undefined' ? editor : null);
+    if (!target) {
         return;
     }
 
-    // $$...$$または$...$パターンを含むテキストノードを全て検索
-    const walker = document.createTreeWalker(
-        editor,
-        NodeFilter.SHOW_TEXT,
-        {
-            acceptNode: function(node) {
-                // 既に数式要素の中にあれば スキップ
-                let parent = node.parentNode;
-                while (parent && parent !== editor) {
-                    if (parent.classList && (parent.classList.contains('math-display') || parent.classList.contains('math-inline'))) {
-                        return NodeFilter.FILTER_REJECT;
-                    }
-                    parent = parent.parentNode;
-                }
-                // $パターンを含めば受け入れ
-                if (node.textContent.includes('$')) {
-                    return NodeFilter.FILTER_ACCEPT;
-                }
-                return NodeFilter.FILTER_REJECT;
-            }
+    const mathElements = target.querySelectorAll('.math-display[data-math], .math-inline[data-math]');
+    mathElements.forEach(el => {
+        // 防御チェック: コードブロック / インラインコード内は絶対に数式描画しない
+        if (el.closest('pre, code')) {
+            return;
         }
-    );
 
-    const nodesToProcess = [];
-    let node;
-    while (node = walker.nextNode()) {
-        nodesToProcess.push(node);
-    }
+        const math = el.getAttribute('data-math');
+        if (math === null) {
+            return;
+        }
 
-    // ブロック数式（$$...$$）を最初に処理
-    nodesToProcess.forEach(textNode => {
-        if (!textNode.parentNode || !editor.contains(textNode)) return;
-        
-        const text = textNode.textContent;
-        const displayMathPatterns = [
-            /\$\$([\s\S]+?)\$\$/g,
-            /\$\s*\n([\s\S]+?)\n\$\$/g,
-        ];
-        let match;
-        const replacements = [];
+        const isDisplay = el.classList.contains('math-display');
+        el.setAttribute('contenteditable', 'false');
 
-        displayMathPatterns.forEach((pattern, patternIndex) => {
-            while ((match = pattern.exec(text)) !== null) {
-                // ブロック数式内での重複マッチングを回避：
-                // 2番目の$で開始する可能性があるため
-                if (patternIndex === 1 && match.index > 0 && text[match.index - 1] === '$') {
-                    continue;
-                }
-                replacements.push({
-                    start: match.index,
-                    end: match.index + match[0].length,
-                    math: match[1],
-                    type: 'display'
-                });
-            }
-        });
-        
-        if (replacements.length > 0) {
-            replacements.sort((a, b) => a.start - b.start);
-            const parent = textNode.parentNode;
-            const frag = document.createDocumentFragment();
-            let lastIndex = 0;
+        if (typeof katex === 'undefined') {
+            el.textContent = isDisplay ? ('$$' + math + '$$') : ('$' + math + '$');
+            return;
+        }
 
-            replacements.forEach(rep => {
-                if (rep.start > lastIndex) {
-                    frag.appendChild(document.createTextNode(text.substring(lastIndex, rep.start)));
-                }
-
-                const div = document.createElement('div');
-                div.className = 'math-display';
-                div.setAttribute('data-math', rep.math);
-                div.setAttribute('contenteditable', 'false');
-                try {
-                    div.innerHTML = renderKatexToString(rep.math, {displayMode: true, throwOnError: false});
-                } catch (err) {
-                    console.error('[Math] KaTeX render error:', err);
-                    div.textContent = '$$' + rep.math + '$$';
-                }
-                frag.appendChild(div);
-                lastIndex = rep.end;
-            });
-
-            if (lastIndex < text.length) {
-                frag.appendChild(document.createTextNode(text.substring(lastIndex)));
-            }
-
-            if (parent) {
-                parent.replaceChild(frag, textNode);
-            }
+        try {
+            el.innerHTML = renderKatexToString(math, { displayMode: isDisplay, throwOnError: false });
+        } catch (err) {
+            console.error('[Math] KaTeX render error:', err);
+            el.textContent = isDisplay ? ('$$' + math + '$$') : ('$' + math + '$');
         }
     });
-
-    // インライン数式を処理（ブロック数式の後）
-    const walker2 = document.createTreeWalker(
-        editor,
-        NodeFilter.SHOW_TEXT,
-        {
-            acceptNode: function(node) {
-                let parent = node.parentNode;
-                while (parent && parent !== editor) {
-                    if (parent.classList && (parent.classList.contains('math-display') || parent.classList.contains('math-inline'))) {
-                        return NodeFilter.FILTER_REJECT;
-                    }
-                    parent = parent.parentNode;
-                }
-                if (node.textContent.includes('$')) {
-                    return NodeFilter.FILTER_ACCEPT;
-                }
-                return NodeFilter.FILTER_REJECT;
-            }
-        }
-    );
-
-    const inlineNodesToProcess = [];
-    while (node = walker2.nextNode()) {
-        inlineNodesToProcess.push(node);
-    }
-
-    inlineNodesToProcess.forEach(textNode => {
-        if (!textNode.parentNode || !editor.contains(textNode)) return;
-        
-        const text = textNode.textContent;
-        const inlineMathRegex = /\$([^$\n]+?)\$/g;
-        let match;
-        const replacements = [];
-        
-        while ((match = inlineMathRegex.exec(text)) !== null) {
-            // $$の一部ではないことを確認
-            if (match.index > 0 && text[match.index - 1] === '$') continue;
-            if (match.index + match[0].length < text.length && text[match.index + match[0].length] === '$') continue;
-            
-            replacements.push({
-                start: match.index,
-                end: match.index + match[0].length,
-                math: match[1],
-                type: 'inline'
-            });
-        }
-        
-        if (replacements.length > 0) {
-            replacements.sort((a, b) => a.start - b.start);
-            const parent = textNode.parentNode;
-            const frag = document.createDocumentFragment();
-            let lastIndex = 0;
-
-            replacements.forEach(rep => {
-                if (rep.start > lastIndex) {
-                    frag.appendChild(document.createTextNode(text.substring(lastIndex, rep.start)));
-                }
-
-                const span = document.createElement('span');
-                span.className = 'math-inline';
-                span.setAttribute('data-math', rep.math);
-                span.setAttribute('contenteditable', 'false');
-                try {
-                    span.innerHTML = renderKatexToString(rep.math, {displayMode: false, throwOnError: false});
-                } catch (err) {
-                    console.error('[Math] KaTeX render error:', err);
-                    span.textContent = '$' + rep.math + '$';
-                }
-                frag.appendChild(span);
-                lastIndex = rep.end;
-            });
-
-            if (lastIndex < text.length) {
-                frag.appendChild(document.createTextNode(text.substring(lastIndex)));
-            }
-
-            if (parent) {
-                parent.replaceChild(frag, textNode);
-            }
-        }
-    });
-
 }

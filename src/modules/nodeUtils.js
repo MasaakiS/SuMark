@@ -173,3 +173,36 @@ function getNodeByPath(path) {
     
     return current;
 }
+
+/**
+ * 指定ノードが Markdown 自動変換・数式描画の対象外（保護領域）にあるか判定する。
+ * コードブロック・インラインコード・Frontmatter・Mermaid・数式・編集不可UI を一括保護する。
+ * @param {Node} node
+ * @param {HTMLElement} [root]
+ * @returns {boolean}
+ */
+function isInsideProtectedBlock(node, root) {
+    const boundary = root || (typeof editor !== 'undefined' ? editor : null);
+    let current = node && node.nodeType === Node.TEXT_NODE ? node.parentNode : node;
+    while (current && current !== boundary) {
+        if (current.nodeType === Node.ELEMENT_NODE) {
+            const tag = current.tagName;
+            if (tag === 'PRE' || tag === 'CODE' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') {
+                return true;
+            }
+            if (current.getAttribute && current.getAttribute('contenteditable') === 'false') {
+                return true;
+            }
+            if (current.classList && (
+                current.classList.contains('frontmatter-block') ||
+                current.classList.contains('mermaid-container') ||
+                current.classList.contains('math-display') ||
+                current.classList.contains('math-inline')
+            )) {
+                return true;
+            }
+        }
+        current = current.parentNode;
+    }
+    return false;
+}

@@ -319,6 +319,9 @@ function init() {
             headerIds: false,
             mangle: false,
         });
+        if (typeof configureMarkedMathExtension === 'function') {
+            configureMarkedMathExtension();
+        }
         console.log('Marked configured');
     }
 
@@ -1005,10 +1008,9 @@ function setupEventListeners() {
                 console.log('[DEBUG] Reading file via text() (no path available)...');
                 const text = await file.text();
                 console.log('[DEBUG] Loaded', text.length, 'chars from', file.name);
-                let processedText = text;
-                // インデントされた単独 '-' が Setext H2 と誤解釈されるのを防ぐ
-                processedText = processedText.replace(/^(\s+)-(\s*)$/gm, '$1- \u200B');
-                const processed = preprocessNotionMarkdown(processedText);
+                const processed = (typeof preprocessMarkdownForMarked === 'function')
+                    ? preprocessMarkdownForMarked(text)
+                    : preprocessNotionMarkdown(text);
                 const html = (typeof marked !== 'undefined') ? marked.parse(processed) : processed;
                 createTab(null, file.name, html);
                 showWarn('ファイルパスを取得できないため、画像が表示されない場合があります。「開く」ボタンをご利用ください。');
@@ -1383,16 +1385,17 @@ async function handlePaste(e) {
 
     // 6. Markdown判定
     if (looksLikeMarkdown(text)) {
-        // タスクリスト項目を正規化（GFMでは [x]/[ ] 後に空白が必要）
-        let normalizedText = text.replace(/^(\s*[-*+]\s+\[[ xX]\])([^\s]|$)/gm, '$1 $2');
-        normalizedText = normalizedText.replace(/^(\s*[-*+]\s+\[[ xX]\])\s*$/gm, '$1 \u200B');
-        // インデントされた単独 '-' が Setext H2 と誤解釈されるのを防ぐ
-        normalizedText = normalizedText.replace(/^(\s+)-(\s*)$/gm, '$1- \u200B');
-        const html = marked.parse(preprocessNotionMarkdown(normalizedText));
+        const processed = (typeof preprocessMarkdownForMarked === 'function')
+            ? preprocessMarkdownForMarked(text)
+            : preprocessNotionMarkdown(text);
+        const html = marked.parse(processed);
         document.execCommand('insertHTML', false, html);
         editor.querySelectorAll('input[type="checkbox"][disabled]').forEach(cb => {
             cb.removeAttribute('disabled');
         });
+        if (typeof renderMathBlocks === 'function') {
+            renderMathBlocks();
+        }
     } else {
         // プレーンテキスト貼り付け時に http(s) URL を自動リンク化
         const urlRegex = /(https?:\/\/[^\s<>\"]+)/g;

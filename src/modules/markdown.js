@@ -471,7 +471,7 @@ function getMarkdown() {
     });
 
     let md = turndownService.turndown(clone.innerHTML);
-    md = normalizeTableAlignmentDelimiters(md);
+    md = transformOutsideCodeBlocks(md, normalizeTableAlignmentDelimiters);
 
     if (frontmatterPrefix) {
         md = md ? frontmatterPrefix + md : frontmatterPrefix.replace(/\n\n$/, '\n');
@@ -600,6 +600,144 @@ function ensureTableCellPlaceholders(root) {
 
 
 
+/**
+ * Markdown 文字列からコードブロック（フェンスコード）および任意でインラインコードを
+ * 退避した状態で変換関数を適用し、元のコード内容を 1 文字も変えずに復元する。
+ *
+ * - フェンス判定は CommonMark 準拠（行頭 0-3 スペース + 3個以上の ` または ~）
+ * - 復元は関数渡し置換で行うため、コード内の $, $&, $1, $$ などが特殊展開されない
+ *
+ * @param {string} md
+ * @param {(protectedText: string) => string} transformFn
+ * @param {{ protectInlineCode?: boolean }} [options]
+ * @returns {string}
+ */
+function transformOutsideCodeBlocks(md, transformFn, options = {}) {
+    if (typeof md !== 'string' || !md || typeof transformFn !== 'function') {
+        return md;
+    }
+
+    const protectInlineCode = !!options.protectInlineCode;
+    const blocks = [];
+
+    // 入力テキストと衝突しないプレースホルダ接頭辞を決定
+    let tokenPrefix = '\uE000SUMARK_CODE_';
+    while (md.includes(tokenPrefix)) {
+        tokenPrefix += '_';
+    }
+    const tokenSuffix = '\uE001';
+
+    const stash = (raw) => {
+        const id = blocks.length;
+        blocks.push(raw);
+        return `${tokenPrefix}${id}${tokenSuffix}`;
+    };
+
+    // 1. 行単位の状態機械でフェンスコードブロックを退避
+    const lines = md.split('\n');
+    const outLines = [];
+    let inFence = false;
+    let fenceChar = '';
+    let fenceLen = 0;
+    let fenceBuffer = [];
+
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const lineNoCr = line.endsWith('\r') ? line.slice(0, -1) : line;
+
+        if (!inFence) {
+            const openMatch = lineNoCr.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+            if (openMatch) {
+                const marker = openMatch[1];
+                const info = openMatch[2];
+                // CommonMark: バッククォートフェンスの info string に ` を含む場合は通常行（インラインコード等）
+                if (!(marker[0] === '`' && info.includes('`'))) {
+                    inFence = true;
+                    fenceChar = marker[0];
+                    fenceLen = marker.length;
+                    fenceBuffer = [line];
+                    continue;
+                }
+            }
+            outLines.push(line);
+        } else {
+            fenceBuffer.push(line);
+            const closeRegex = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+            if (closeRegex.test(lineNoCr)) {
+                outLines.push(stash(fenceBuffer.join('\n')));
+                inFence = false;
+                fenceChar = '';
+                fenceLen = 0;
+                fenceBuffer = [];
+            }
+        }
+    }
+
+    // 閉じられていないフェンスも EOF までコードブロックとして保護
+    if (inFence && fenceBuffer.length > 0) {
+        outLines.push(stash(fenceBuffer.join('\n')));
+    }
+
+    let protectedText = outLines.join('\n');
+
+    // 2. 必要に応じてインラインコードスパン（`...`, ``...`` 等）も退避
+    if (protectInlineCode) {
+        protectedText = protectedText.replace(/(`+)([^\n]*?)\1/g, (match) => stash(match));
+    }
+
+    // 3. 非コード領域のみに変換を適用
+    let transformed = transformFn(protectedText);
+
+    // 4. 退避したコードブロック・インラインコードをそのまま復元（$ 特殊展開を防ぐため関数渡し）
+    if (blocks.length > 0) {
+        const escapedPrefix = tokenPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const restoreRegex = new RegExp(`${escapedPrefix}(\\d+)${tokenSuffix}`, 'g');
+        // ネスト退避（インラインコード→フェンスの順など）があっても確実に復元できるよう最大2パス
+        for (let pass = 0; pass < 2; pass++) {
+            if (!transformed.includes(tokenPrefix)) break;
+            transformed = transformed.replace(restoreRegex, (_, idx) => {
+                const raw = blocks[Number(idx)];
+                return raw !== undefined ? raw : '';
+            });
+        }
+    }
+
+    return transformed;
+}
+
+/**
+ * marked.parse() に渡す前の共通 Markdown 前処理。
+ * すべての正規表現正規化をコードブロック保護下で一元的に実行する。
+ * @param {string} md
+ * @returns {string}
+ */
+function preprocessMarkdownForMarked(md) {
+    if (typeof md !== 'string' || !md) return '';
+
+    return transformOutsideCodeBlocks(md, (text) => {
+        let out = text;
+
+        // タスクリスト項目を正規化（GFMでは [x]/[ ] の直後に空白が必要）
+        // 例: "- [x]"（空白なし）→ "- [x] "（空白あり）
+        out = out.replace(/^(\s*[-*+]\s+\[[ xX]\])([^\s]|$)/gm, '$1 $2');
+        // 空タスク項目（[x]後ろが空白/NBSPのみ）は marked 認識のため ZWSP が必要
+        out = out.replace(/^(\s*[-*+]\s+\[[ xX]\])\s*$/gm, '$1 \u200B');
+
+        // インデントされた単独 '-' が Setext H2 見出しと誤解釈されるのを防ぐ
+        // （例: ネストリスト末尾空項目 "- 3\n    -" で marked が "3\n-" を H2 と解釈）
+        // 対象はインデント行のみ（"Title\n-" のようなトップレベルSetextには影響しない）
+        out = out.replace(/^(\s+)-(\s*)$/gm, '$1- \u200B');
+
+        // Notion エクスポート形式の複数行テーブルセルを正規化
+        out = preprocessNotionMarkdown(out);
+
+        // 過去ドキュメントの非標準TOC表記を標準Markdownリンクに寄せる
+        out = normalizeLegacyJapaneseTocNotation(out);
+
+        return out;
+    });
+}
+
 function setMarkdown(md) {
     console.log('[setMarkdown] called, md.length:', md.length);
     const editorEl = editor || document.getElementById('editor');
@@ -630,33 +768,15 @@ function setMarkdown(md) {
             md = fmResult.body;
         }
 
-        // タスクリスト項目を正規化（GFMでは [x]/[ ] の直後に空白が必要）
-        // 例: "- [x]"（空白なし）→ "- [x] "（空白あり）
-        md = md.replace(/^(\s*[-*+]\s+\[[ xX]\])([^\s]|$)/gm, '$1 $2');
-        // 空タスク項目（[x]後ろが空白/NBSPのみ）は marked 認識のため ZWSP が必要
-        md = md.replace(/^(\s*[-*+]\s+\[[ xX]\])\s*$/gm, '$1 \u200B');
+        // コードブロックを保護した共通前処理を実行（タスク正規化・インデント'-'・Notion表・TOC正規化）
+        const preprocessed = preprocessMarkdownForMarked(md);
 
-        // インデントされた単独 '-' が Setext H2 見出しと誤解釈されるのを防ぐ
-        // （例: ネストリスト末尾空項目 "- 3\n    -" で marked が "3\n-" を H2 と解釈）
-        // 対象はインデント行のみ（"Title\n-" のようなトップレベルSetextには影響しない）
-        md = md.replace(/^(\s+)-(\s*)$/gm, '$1- \u200B');
+        // 数式拡張が未登録なら登録を保証
+        if (typeof configureMarkedMathExtension === 'function') {
+            configureMarkedMathExtension();
+        }
 
-        // Notion エクスポート形式の複数行テーブルセルを正規化
-        let preprocessed = preprocessNotionMarkdown(md);
-
-        // 過去ドキュメントの非標準TOC表記を標準Markdownリンクに寄せる
-        preprocessed = normalizeLegacyJapaneseTocNotation(preprocessed);
-
-        // 単独行 "$" で始まり "$$" で終わるブロック数式を正規化
-        // 一部エクスポートで現れる形式を標準の表示数式として扱う
-        preprocessed = preprocessed.replace(/^\$\s*\n([\s\S]+?)\n\$\$\s*$/gm, '$$$$\n$1\n$$$$');
-
-        let dirtyHtml = marked.parse(preprocessed);
-
-        // Markdownパーサが改行を <br> として挿入した表示数式ブロックを正規化
-        // 本来1つの $$...$$ ブロックであるべき内容を整える
-        dirtyHtml = dirtyHtml.replace(/\$\$<br\s*\/?>\s*([\s\S]*?)<br\s*\/?>\$\$/g, '$$$$\n$1\n$$$$');
-        dirtyHtml = dirtyHtml.replace(/\$<br\s*\/?>\s*([\s\S]*?)<br\s*\/?>\$\$/g, '$$$$\n$1\n$$$$');
+        const dirtyHtml = marked.parse(preprocessed);
 
         // カスタムUI要素を維持しつつ、XSS対策としてHTMLをサニタイズ
         const cleanHtml = typeof DOMPurify !== 'undefined' ? DOMPurify.sanitize(dirtyHtml, {

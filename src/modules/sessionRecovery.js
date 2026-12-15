@@ -307,8 +307,7 @@ function prepareDraftMarkdown(rawMarkdown, filePath) {
             contents = resolveRelativeImages(contents, fileDir);
         }
     }
-    contents = contents.replace(/^(\s*[-*+]\s+\[[ xX]\])([^\s]|$)/gm, '$1 $2');
-    contents = contents.replace(/^(\s*[-*+]\s+\[[ xX]\])\s*$/gm, '$1 \u200B');
+    // タスクリスト正規化等は setMarkdown() 内の preprocessMarkdownForMarked() に一元化
     return contents;
 }
 
