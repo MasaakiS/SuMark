@@ -300,6 +300,7 @@ function initSlashCommand() {
     // キャプチャフェーズでメニュー操作キーを優先処理
     document.addEventListener('keydown', (e) => {
         if (!slashMenuVisible) return;
+        if (typeof isImeKeyEvent === 'function' && isImeKeyEvent(e)) return;
 
         if (e.key === 'Escape') {
             e.preventDefault();

@@ -188,6 +188,96 @@ test.describe('Markdown 自動変換テスト', () => {
             const liCountAfterExit = await app.page.locator('#editor li.task-list-item').count();
             expect(liCountAfterExit).toBe(2);
         });
+
+        test('回帰: タスクリストで日本語IME変換確定の1回目Enterでは改行せず、2回目Enterで改行される（WebKit/Chromium両対応）', async ({ app }) => {
+            await app.helpers.typeInEditor('[] ');
+            await app.helpers.wait(300);
+
+            // 1) macOS WebKit のイベント順序を再現:
+            //    compositionstart → テキスト確定 → compositionend が先に発火 → 直後に keydown(Enter) → keyup(Enter)
+            const countAfterWebKitConfirm = await app.page.evaluate(() => {
+                const ed = document.getElementById('editor');
+                const li = ed.querySelector('li.task-list-item');
+                ed.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }));
+                li.appendChild(document.createTextNode('日本語タスク'));
+                // カーソルをテキスト末尾へ配置
+                const r = document.createRange();
+                r.selectNodeContents(li);
+                r.collapse(false);
+                const s = window.getSelection();
+                s.removeAllRanges();
+                s.addRange(r);
+
+                // WebKit: keydown より先に compositionend が発火する
+                ed.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '日本語タスク' }));
+                ed.dispatchEvent(new KeyboardEvent('keydown', {
+                    key: 'Enter',
+                    code: 'Enter',
+                    keyCode: 13,
+                    which: 13,
+                    isComposing: false,
+                    bubbles: true,
+                    cancelable: true,
+                }));
+                ed.dispatchEvent(new KeyboardEvent('keyup', {
+                    key: 'Enter',
+                    code: 'Enter',
+                    keyCode: 13,
+                    which: 13,
+                    bubbles: true,
+                }));
+                return ed.querySelectorAll('li.task-list-item').length;
+            });
+
+            // 1回目のリターン（変換確定）では改行されず1行のままであること
+            expect(countAfterWebKitConfirm).toBe(1);
+
+            // 2回目のリターンでは通常どおり新しいタスクリスト行が作成されること
+            await app.page.keyboard.press('Enter');
+            await app.helpers.wait(150);
+            const countAfterSecondEnter = await app.page.locator('#editor li.task-list-item').count();
+            expect(countAfterSecondEnter).toBe(2);
+
+            // 2) Chromium のイベント順序（keydown(Enter, isComposing: true) → compositionend）でも同様に1回目は改行せず2回目で改行されること
+            const countAfterChromiumConfirm = await app.page.evaluate(() => {
+                const ed = document.getElementById('editor');
+                const li2 = ed.querySelectorAll('li.task-list-item')[1];
+                ed.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }));
+                li2.appendChild(document.createTextNode('二行目'));
+                const r = document.createRange();
+                r.selectNodeContents(li2);
+                r.collapse(false);
+                const s = window.getSelection();
+                s.removeAllRanges();
+                s.addRange(r);
+
+                ed.dispatchEvent(new KeyboardEvent('keydown', {
+                    key: 'Enter',
+                    code: 'Enter',
+                    keyCode: 229,
+                    which: 229,
+                    isComposing: true,
+                    bubbles: true,
+                    cancelable: true,
+                }));
+                ed.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '二行目' }));
+                ed.dispatchEvent(new KeyboardEvent('keyup', {
+                    key: 'Enter',
+                    code: 'Enter',
+                    keyCode: 13,
+                    which: 13,
+                    bubbles: true,
+                }));
+                return ed.querySelectorAll('li.task-list-item').length;
+            });
+
+            expect(countAfterChromiumConfirm).toBe(2);
+
+            await app.page.keyboard.press('Enter');
+            await app.helpers.wait(150);
+            const countAfterChromiumSecondEnter = await app.page.locator('#editor li.task-list-item').count();
+            expect(countAfterChromiumSecondEnter).toBe(3);
+        });
     });
 
     test.describe('装飾変換', () => {

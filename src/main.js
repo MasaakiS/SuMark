@@ -116,6 +116,46 @@ function showError(message) { showBanner(message, 'error'); }
 // ========== State ==========
 let isConverting = false; // 自動変換の再帰を防ぐガード
 let isComposing = false; // IME変換中フラグ
+let sawEnterKeydownDuringComposition = false; // composition中にEnter keydownが先行発火したか（Chromium系）
+let pendingPostCompositionEnter = false; // macOS WebKitでcompositionend直後に届く確定Enter吸収フラグ
+let pendingPostCompositionTimer = null;
+
+function clearPendingPostCompositionEnter() {
+    pendingPostCompositionEnter = false;
+    if (pendingPostCompositionTimer) {
+        clearTimeout(pendingPostCompositionTimer);
+        pendingPostCompositionTimer = null;
+    }
+}
+
+/**
+ * キーイベントが IME 変換中または変換確定操作（macOS WebKit の compositionend 先行後の確定 Enter を含む）か判定する。
+ * 同一 KeyboardEvent インスタンスに対して複数リスナーから呼ばれても同じ結果を返す。
+ * @param {KeyboardEvent} e
+ * @returns {boolean}
+ */
+function isImeKeyEvent(e) {
+    if (!e) return !!isComposing;
+    if (e.__sumarkImeHandled) return true;
+
+    if (isComposing || e.isComposing || e.keyCode === 229 || e.which === 229) {
+        if (e.key === 'Enter') {
+            sawEnterKeydownDuringComposition = true;
+        }
+        e.__sumarkImeHandled = true;
+        return true;
+    }
+
+    if (pendingPostCompositionEnter) {
+        clearPendingPostCompositionEnter();
+        if (e.key === 'Enter') {
+            e.__sumarkImeHandled = true;
+            return true;
+        }
+    }
+
+    return false;
+}
 let initRetryCount = 0;
 const INIT_RETRY_MAX = 50;
 const INIT_RETRY_DELAY_MS = 100;
@@ -200,6 +240,8 @@ function resetGlobalState() {
     
     // IME 合成フラグをリセット
     isComposing = false;
+    sawEnterKeydownDuringComposition = false;
+    clearPendingPostCompositionEnter();
     
     // 自動変換フラグをリセット
     isConverting = false;
@@ -506,13 +548,32 @@ function setupEventListeners() {
     }
     editor.addEventListener('compositionstart', () => { 
         console.log('[DEBUG] IME composition started');
-        isComposing = true; 
+        isComposing = true;
+        sawEnterKeydownDuringComposition = false;
+        clearPendingPostCompositionEnter();
     });
     editor.addEventListener('compositionend', () => {
         console.log('[DEBUG] IME composition ended');
+        // macOS WebKit では変換確定 Enter 押下時に compositionend が keydown(Enter) より先に発火する。
+        // composition 中に Enter keydown がまだ来ていない場合は、直後に届く確定 Enter 1 回分だけを吸収する。
+        const needPostConfirmGuard = !sawEnterKeydownDuringComposition;
         isComposing = false;
+        sawEnterKeydownDuringComposition = false;
+        if (needPostConfirmGuard) {
+            pendingPostCompositionEnter = true;
+            if (pendingPostCompositionTimer) clearTimeout(pendingPostCompositionTimer);
+            pendingPostCompositionTimer = setTimeout(() => {
+                pendingPostCompositionEnter = false;
+                pendingPostCompositionTimer = null;
+            }, 50);
+        }
         // IME確定後に自動変換を実行
         onEditorInput();
+    });
+    editor.addEventListener('keyup', (e) => {
+        if (e.key === 'Enter' && !isComposing) {
+            clearPendingPostCompositionEnter();
+        }
     });
 
     // チェックボックス変更を委譲処理

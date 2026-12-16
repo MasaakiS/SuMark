@@ -18,7 +18,16 @@
 //       newFile, openFile, saveFile, saveAsFile (fileManager.js)
 
 // ========== メインキーボードハンドラ ==========
+function checkImeEvent(e) {
+    if (typeof isImeKeyEvent === 'function') {
+        return isImeKeyEvent(e);
+    }
+    return !!(isComposing || (e && (e.isComposing || e.keyCode === 229 || e.which === 229)));
+}
+
 function handleKeyDown(e) {
+    const imeActive = checkImeEvent(e);
+
     if (e.key === 'Enter') {
         const selection = window.getSelection();
         const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
@@ -27,18 +36,24 @@ function handleKeyDown(e) {
             // IME確定時を含め、WebViewの既定Enter動作を表セルへ適用しない。
             e.preventDefault();
             e.stopImmediatePropagation();
-            if (!isComposing) {
+            if (!imeActive) {
                 insertLineBreakInTableCell(tableCell, range);
             }
             return;
         }
     }
 
-        // エンター押下時は即座に履歴を積む
-        if (e.key === 'Enter' && !isComposing) {
-            saveEditorState();
-            inputCharCount = 0;
-        }
+    // IME変換中・変換確定キー押下時（macOS WebKit の compositionend 直後 Enter 含む）は
+    // エディタ独自の改行・ショートカット処理を行わず IME 既定動作に委ねる
+    if (imeActive) {
+        return;
+    }
+
+    // エンター押下時は即座に履歴を積む
+    if (e.key === 'Enter') {
+        saveEditorState();
+        inputCharCount = 0;
+    }
     const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
     const mod = isMac ? e.metaKey : e.ctrlKey;
     if (mod && e.key.toLowerCase() === 'a') {
@@ -653,10 +668,9 @@ function handleBeforeInput(e) {
 
 // ========== Enter Key Handling ==========
 function handleEnterKey(e) {
-    // IME変換中（日本語入力など）はEnter処理をスキップ
-        // IME変換中（日本語入力など）はEnter処理をスキップ
-    if (isComposing) {
-        return; // IME既定動作に任せる
+    // IME変換中・変換確定直後の Enter（macOS WebKit 含む）はスキップ
+    if (checkImeEvent(e)) {
+        return;
     }
     
     // Shift+Enter: ソフト改行を挿入（Markdown向けに半角スペース2つ + 改行）

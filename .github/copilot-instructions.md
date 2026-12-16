@@ -69,9 +69,10 @@ npm run dev
 - 空タスク項目でキャレット位置を確保する際は、先頭インデントズレを起こす `' '` や `'\u00A0'` を使わず、**`'\u200B'`（ゼロ幅スペース）** を使用すること（空判定は `/[\s\u200B]/g` で行う）。
 - Turndown の `taskListCheckbox` ルールで **`depth` を独自カウントしてインデントを付与してはならない**。Turndown 標準の `listItem` と同じく「各 `<li>` は自身のプレフィックス（`- [ ] ` / `- [x] `）のみを付け、2 行目以降（子リスト・`<br>`・コードブロック）を親 `<li>` が 1 回だけ +4 スペース字下げする」再帰モデルを維持すること（Loose List や通常リスト混在時の二重インデント＝コードブロック化を防ぐため）。
 
-### 4. フォーム部品の CSS と WebKit（macOS Tauri）基準の検証
+### 4. フォーム部品の CSS・IME イベントと WebKit（macOS Tauri）基準の検証
 - `<input>` / `<button>` / `<select>` 等のフォーム部品で `em` 単位を使う場合は、ブラウザ UA スタイルの独自フォントサイズ（macOS WebKit では約 `11px`）によってサイズや縦位置がズレるため、**必ず `font-size: inherit` を明示**し、OS ネイティブ描画のクセを避ける場合は `-webkit-appearance: none; appearance: none;` を併用すること。
-- レイアウトや高さ揃えの修正時は、Chromium のヘッドレス実行だけで完了とせず、必ず WebKit（または `npm run dev` の実アプリ画面）で位置ずれがないことを確認すること。
+- `keydown` ハンドラで IME 変換中を判定する際は、自前の `isComposing` 変数だけで判定してはならない（macOS WebKit では変換確定 Enter 押下時に `compositionend` が `keydown(Enter)` より**先に**発火するため、1 回目の確定 Enter で誤って改行等が発火する）。必ず共通ヘルパー `isImeKeyEvent(e)`（`src/main.js`）を使用すること。
+- レイアウトや高さ揃え・IME 入力の修正時は、Chromium のヘッドレス実行だけで完了とせず、必ず WebKit（または `npm run dev` の実アプリ画面）で挙動を確認すること。
 
 ## Markdown / テーブルに関する注意点
 - エディタは `contenteditable` ベースの WYSIWYG。貼り付けや自動変換で「表の中に表」が生成されないよう、挿入前に必ず挿入先が `td` / `th` 内かどうかをチェックすること。

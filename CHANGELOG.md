@@ -2,6 +2,18 @@
 
 すべての重要な変更点をここに記録します。セマンティックバージョニングに従います。
 
+## [v2.0.4] - 2026.12.16
+### 修正
+- タスクリスト等で日本語 IME 変換を確定する 1 回目のリターン（Enter）押下時に、変換確定と改行が同時に発生する不具合を修正
+  - macOS WebKit で `compositionend` が `keydown(Enter)` より先に発火するイベント順序に対応した共通判定 `isImeKeyEvent(e)` を追加し、`keyboard.js` および `slashCommand.js` へ適用（1 回目のリターンは変換確定のみ、2 回目のリターンで改行）
+
+### ドキュメント
+- `.github/copilot-instructions.md`（`GEMINI.md`）の設計不変条件に WebKit の IME 判定ルールを追記
+
+### テスト
+- `npm run test:lint`: CSS-JS整合性チェック通過
+- Playwright E2E テスト: `02-markdown.spec.js`・`04-table.spec.js`・`05-shortcuts.spec.js` 計84件通過（WebKit / Chromium 両イベント順序での IME 変換確定 Enter 回帰テストを追加）
+
 ## [v2.0.3] - 2026.12.16
 ### 修正
 - タスクリストのチェックボックスと文字の高さズレ、および改行時のキャレット非表示・左飛びを根本修正
