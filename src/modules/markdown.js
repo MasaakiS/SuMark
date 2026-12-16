@@ -18,8 +18,8 @@
 // Turndownインスタンス
 let turndownService;
 
-// DOMPurify設定: ローカル表示用にTauriの asset:// プロトコルを許可
-const DOMPURIFY_URI_REGEXP = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|asset):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+// DOMPurify設定: ローカル表示用にTauriの asset:// およびフォールバック用 blob: プロトコルを許可
+const DOMPURIFY_URI_REGEXP = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|asset|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
 // ========== Turndown設定 ==========
 function configureTurndown() {
@@ -280,34 +280,72 @@ function configureTurndown() {
         }
     });
 
-    // サイズ指定画像: HTML出力時に width を保持
+    // サイズ指定画像: HTML出力時に width と元パス（data-orig-src）を保持
     turndownService.addRule('imageWithSize', {
         filter: function(node) {
-            return node.tagName === 'IMG' && node.style.width;
+            return node.tagName === 'IMG' && (node.style.width || node.getAttribute('width'));
         },
         replacement: function(content, node) {
-            const alt = node.alt || '';
-            const src = node.src || '';
-            const width = parseInt(node.style.width);
-            return '<img src="' + src + '" alt="' + alt + '" width="' + width + '">';
+            const alt = node.getAttribute('alt') || '';
+            const src = node.getAttribute('data-orig-src') || node.getAttribute('src') || '';
+            const width = parseInt(node.style.width || node.getAttribute('width'), 10);
+            const title = node.getAttribute('title') || '';
+            const titleAttr = title ? ' title="' + title.replace(/"/g, '&quot;') + '"' : '';
+            if (width > 0) {
+                return '<img src="' + src + '" alt="' + alt + '"' + titleAttr + ' width="' + width + '">';
+            }
+            return '![' + alt + '](' + src + ')';
         }
     });
 
-    // 画像エラー表示コンテナ: Markdown画像記法へ戻す
+    // 通常画像: data-orig-src があれば元の Markdown 記述をそのまま保持して出力
+    turndownService.addRule('imageWithOrigSrc', {
+        filter: function(node) {
+            return node.tagName === 'IMG' && !node.style.width && !node.getAttribute('width') && node.hasAttribute('data-orig-src');
+        },
+        replacement: function(content, node) {
+            const alt = (node.getAttribute('alt') || '').replace(/([\[\]])/g, '\\$1');
+            const origSrc = node.getAttribute('data-orig-src') || '';
+            const title = node.getAttribute('title') || '';
+            const formattedSrc = /\s/.test(origSrc) && !(origSrc.startsWith('<') && origSrc.endsWith('>'))
+                ? '<' + origSrc + '>'
+                : origSrc;
+            const titlePart = title ? ' "' + title.replace(/"/g, '\\"') + '"' : '';
+            return '![' + alt + '](' + formattedSrc + titlePart + ')';
+        }
+    });
+
+    // 画像エラー表示コンテナ: 元の Markdown / HTML 画像記法へ忠実に戻す
     turndownService.addRule('imageErrorContainer', {
         filter: function(node) {
             return node.classList && node.classList.contains('img-error-container');
         },
         replacement: function(content, node) {
-            const altTextEl = node.querySelector('.img-error-text');
-            const srcTextEl = node.querySelector('.img-error-src');
-            const alt = altTextEl ? altTextEl.textContent : '画像を読み込めません';
-            let src = '';
-            if (srcTextEl) {
-                const srcMatch = srcTextEl.textContent.match(/\(画像パス: (.+)\)/);
-                if (srcMatch) src = srcMatch[1];
+            const hasOrigSrc = node.hasAttribute('data-orig-src');
+            let src = hasOrigSrc ? (node.getAttribute('data-orig-src') || '') : '';
+            let alt = node.hasAttribute('data-orig-alt') ? (node.getAttribute('data-orig-alt') || '') : '';
+            const title = node.getAttribute('data-orig-title') || '';
+            const width = node.getAttribute('data-orig-width') || '';
+
+            if (!hasOrigSrc) {
+                const altTextEl = node.querySelector('.img-error-text');
+                const srcTextEl = node.querySelector('.img-error-src');
+                alt = altTextEl ? altTextEl.textContent : '画像を読み込めません';
+                if (srcTextEl) {
+                    const srcMatch = srcTextEl.textContent.match(/\(画像パス: (.+)\)/);
+                    if (srcMatch) src = srcMatch[1];
+                }
             }
-            return '![' + alt + '](' + src + ')';
+
+            if (width && parseInt(width, 10) > 0) {
+                const titleAttr = title ? ' title="' + title.replace(/"/g, '&quot;') + '"' : '';
+                return '<img src="' + src + '" alt="' + alt + '"' + titleAttr + ' width="' + parseInt(width, 10) + '">';
+            }
+            const formattedSrc = /\s/.test(src) && !(src.startsWith('<') && src.endsWith('>'))
+                ? '<' + src + '>'
+                : src;
+            const titlePart = title ? ' "' + title.replace(/"/g, '\\"') + '"' : '';
+            return '![' + alt + '](' + formattedSrc + titlePart + ')';
         }
     });
 
@@ -867,7 +905,7 @@ function preprocessMarkdownForMarked(md) {
     });
 }
 
-function setMarkdown(md) {
+function setMarkdown(md, options = {}) {
     console.log('[setMarkdown] called, md.length:', md.length);
     const editorEl = editor || document.getElementById('editor');
     if (!editorEl) {
@@ -931,7 +969,18 @@ function setMarkdown(md) {
         }) : dirtyHtml;
         
         try {
-            editorEl.innerHTML = cleanHtml;
+            // オフスクリーン DOM 上で全 <img> のパスを一元解決してからエディタへ反映する
+            // （未解決の相対パスで不要な404リクエストが発生するのを防ぎ、元パスを data-orig-src に保持）
+            const baseFilePath = (options && options.baseFilePath)
+                || (typeof getActiveTab === 'function' && getActiveTab() ? getActiveTab().filePath : null);
+            if (typeof resolveImagesInDomContainer === 'function') {
+                const tpl = document.createElement('template');
+                tpl.innerHTML = cleanHtml;
+                resolveImagesInDomContainer(tpl.content, baseFilePath);
+                editorEl.replaceChildren(tpl.content);
+            } else {
+                editorEl.innerHTML = cleanHtml;
+            }
             console.log('[setMarkdown] editor.innerHTML length:', editorEl.innerHTML.length);
             ensureTableCellPlaceholders(editorEl);
             if (extractedFrontmatter !== null && typeof createFrontmatterElement === 'function') {

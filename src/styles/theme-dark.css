@@ -435,3 +435,20 @@
     font-size: 15px;
     line-height: 1;
 }
+
+[data-theme="dark"] .img-error-container {
+    background-color: #2d1b1e;
+    border-color: #f85149;
+}
+
+[data-theme="dark"] .img-error-text {
+    color: #f0f6fc;
+}
+
+[data-theme="dark"] .img-error-reason {
+    color: #ff7b72;
+}
+
+[data-theme="dark"] .img-error-src {
+    color: #8b949e;
+}

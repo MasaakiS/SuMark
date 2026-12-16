@@ -298,17 +298,8 @@ async function clearSavedSession() {
  * 下書き Markdown に既存ファイルと同様の前処理を適用
  */
 function prepareDraftMarkdown(rawMarkdown, filePath) {
-    let contents = String(rawMarkdown || '');
-    if (filePath && typeof resolveRelativeImages === 'function') {
-        const normalized = typeof normalizeFilePath === 'function' ? normalizeFilePath(filePath) : filePath;
-        const lastSlash = Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'));
-        if (lastSlash > 0) {
-            const fileDir = normalized.substring(0, lastSlash);
-            contents = resolveRelativeImages(contents, fileDir);
-        }
-    }
-    // タスクリスト正規化等は setMarkdown() 内の preprocessMarkdownForMarked() に一元化
-    return contents;
+    // 画像パス解決・タスクリスト正規化等は setMarkdown() 内に一元化
+    return String(rawMarkdown || '');
 }
 
 /**

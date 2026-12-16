@@ -9,11 +9,164 @@
  *       undoRedo.js (saveEditorState) ※ pasteImageFile内で使用
  */
 
-// ========== 画像エラーハンドリング ==========
+// ========== 画像エラーハンドリング & Rustフォールバック ==========
 let imageMutationObserver = null;
 // DOM変更による不要な変更判定を避けるため、処理済み画像をWeakSetで追跡
 let processedImages = new WeakSet();
 let failedImages = new WeakSet();
+// フォールバックで生成した blob: URL を管理し、アプリ終了時に解放
+const managedImageBlobUrls = new Set();
+
+function releaseAllManagedImageBlobUrls() {
+    managedImageBlobUrls.forEach((url) => {
+        try {
+            URL.revokeObjectURL(url);
+        } catch (e) { /* ignore */ }
+    });
+    managedImageBlobUrls.clear();
+}
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('beforeunload', releaseAllManagedImageBlobUrls);
+}
+
+/**
+ * Base64文字列とMIMEタイプから Blob URL を生成する
+ * @param {string} base64
+ * @param {string} mimeType
+ * @returns {string}
+ */
+function createManagedImageBlobUrl(base64, mimeType) {
+    const binaryStr = atob(base64);
+    const bytes = new Uint8Array(binaryStr.length);
+    for (let i = 0; i < binaryStr.length; i++) {
+        bytes[i] = binaryStr.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: mimeType || 'image/png' });
+    const blobUrl = URL.createObjectURL(blob);
+    managedImageBlobUrls.add(blobUrl);
+    return blobUrl;
+}
+
+/**
+ * 画像読み込み失敗時の原因メッセージを生成する
+ * @param {Object} ctx
+ * @returns {string}
+ */
+function buildImageErrorReason(ctx) {
+    const origSrc = ctx.origSrc || '';
+    const isAssetUrl = typeof isAssetProtocolUrl === 'function' && isAssetProtocolUrl(origSrc);
+    const isWebUrl = ctx.imageKind === 'web' || (/^https?:\/\//i.test(origSrc) && !isAssetUrl);
+
+    if (isWebUrl) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            return 'オフラインのため外部ネットワーク上の画像を読み込めません';
+        }
+        return '外部ネットワーク上の画像を読み込めませんでした（オフライン、認証が必要なサーバー、またはリンク切れの可能性があります）';
+    }
+
+    if (ctx.isNetworkPath) {
+        switch (ctx.errorCode) {
+            case 'permission_denied':
+                return 'ネットワーク共有の画像へのアクセス権限がありません（共有フォルダの資格情報・ログイン状態を確認してください）';
+            case 'network_error':
+                return 'ネットワーク共有に接続できません（ファイルサーバーへの接続状態を確認してください）';
+            case 'not_found':
+                return 'ネットワーク共有上に画像ファイルが見つかりません（移動・削除、または共有フォルダ未接続の可能性があります）';
+            case 'too_large':
+                return '画像ファイルサイズが上限（50MB）を超えています';
+            default:
+                return 'ネットワーク共有の画像を読み込めませんでした（接続状態やアクセス権限を確認してください）';
+        }
+    }
+
+    switch (ctx.errorCode) {
+        case 'not_found':
+            return '指定されたパスに画像ファイルが見つかりません';
+        case 'permission_denied':
+            return '画像ファイルへの読み取り権限がありません';
+        case 'too_large':
+            return '画像ファイルサイズが上限（50MB）を超えています';
+        case 'network_error':
+            return 'ネットワーク経由のファイルアクセスに失敗しました';
+        case 'io_error':
+            return ctx.errorMessage
+                ? '画像ファイルの読み込みに失敗しました（' + ctx.errorMessage + '）'
+                : '画像ファイルの読み込みに失敗しました';
+        default: {
+            const isAbsolute = /^(\/|\\\\|[A-Za-z]:[\\/]|file:\/\/)/i.test(origSrc);
+            if (!ctx.resolvedPath && !isAbsolute && origSrc && !isAssetUrl) {
+                return 'ファイルが未保存または基準パスが不明なため、相対パスの画像を解決できません';
+            }
+            return '画像を読み込めませんでした（ファイルの存在やアクセス権限を確認してください）';
+        }
+    }
+}
+
+/**
+ * Tauri Rust コマンド経由で画像ファイルを読み込み blob: URL へフォールバックする
+ * @param {HTMLImageElement} img
+ * @returns {Promise<{ recovered: boolean, errorCode?: string, errorMessage?: string }>}
+ */
+async function tryRustImageFallback(img) {
+    if (!img || img.dataset.fallbackAttempted === '1') {
+        return { recovered: false };
+    }
+    if (typeof window === 'undefined' || !window.__TAURI__ || typeof invoke !== 'function') {
+        return { recovered: false };
+    }
+
+    const srcAttr = img.getAttribute('src') || '';
+    const resolvedPath =
+        img.getAttribute('data-resolved-path') ||
+        (typeof assetUrlToAbsPath === 'function' ? assetUrlToAbsPath(srcAttr) : null);
+
+    if (!resolvedPath) {
+        return { recovered: false };
+    }
+
+    img.dataset.fallbackAttempted = '1';
+
+    try {
+        let res = await invoke('read_image_file', { path: resolvedPath });
+
+        // クエリやフラグメントが付いた相対パス（例: a.png?v=1, a.png#center）の場合は除去して再試行
+        if (res && !res.ok && res.errorCode === 'not_found' && /[?#]/.test(resolvedPath)) {
+            const strippedPath = resolvedPath.split(/[?#]/)[0];
+            if (strippedPath && strippedPath !== resolvedPath) {
+                const retryRes = await invoke('read_image_file', { path: strippedPath });
+                if (retryRes && retryRes.ok) {
+                    res = retryRes;
+                }
+            }
+        }
+
+        if (res && res.ok && res.base64) {
+            const blobUrl = createManagedImageBlobUrl(res.base64, res.mimeType);
+            failedImages.delete(img);
+            img.setAttribute('src', blobUrl);
+
+            const activeTab = typeof getActiveTab === 'function' ? getActiveTab() : null;
+            if (activeTab && !activeTab.isModified && typeof editor !== 'undefined' && editor) {
+                activeTab.content = editor.innerHTML;
+            }
+            return { recovered: true };
+        }
+
+        return {
+            recovered: false,
+            errorCode: res && res.errorCode ? res.errorCode : 'io_error',
+            errorMessage: res && res.errorMessage ? res.errorMessage : '',
+        };
+    } catch (err) {
+        console.warn('[ImageFallback] read_image_file invoke failed:', resolvedPath, err);
+        return {
+            recovered: false,
+            errorCode: 'io_error',
+            errorMessage: err && err.message ? err.message : String(err),
+        };
+    }
+}
 
 /**
  * 画像のMutationObserverをセットアップ（新規画像の自動エラーハンドリング）
@@ -63,8 +216,8 @@ function handleSingleImage(img) {
     }
     processedImages.add(img);
     
-    // 読み込み失敗時に代替表示へ置換する関数
-    const handleImageError = function() {
+    // 読み込み失敗時にフォールバック→代替表示へ置換する関数
+    const handleImageError = async function() {
         // 既に代替表示済み、または読み込み成功済みならスキップ
         if (failedImages.has(this)) {
             return;
@@ -72,25 +225,80 @@ function handleSingleImage(img) {
         if (this.complete && this.naturalWidth > 0) {
             return; // 画像読み込み成功
         }
+        // DOM から既に切り離されていれば何もしない
+        if (!this.parentNode) {
+            return;
+        }
+
+        const origSrc = this.getAttribute('data-orig-src') || this.getAttribute('src') || '';
+        const resolvedPath = this.getAttribute('data-resolved-path') || '';
+        const imageKind = this.getAttribute('data-image-kind') || '';
+        const isNetworkPath =
+            this.getAttribute('data-image-network') === '1' ||
+            (typeof isNetworkFilePath === 'function' && isNetworkFilePath(resolvedPath || origSrc));
+
+        // 1. ローカル / UNC 画像かつ Tauri 環境なら Rust 経由の blob: フォールバックを試行
+        let errorCode = null;
+        let errorMessage = '';
+        if (this.dataset.fallbackAttempted !== '1' && imageKind !== 'web') {
+            const fallbackResult = await tryRustImageFallback(this);
+            if (fallbackResult.recovered) {
+                return;
+            }
+            errorCode = fallbackResult.errorCode || null;
+            errorMessage = fallbackResult.errorMessage || '';
+        }
+
+        // フォールバック待機中に読み込み成功または切り離された場合は終了
+        if (failedImages.has(this) || !this.parentNode || (this.complete && this.naturalWidth > 0)) {
+            return;
+        }
         failedImages.add(this);
         
-        const alt = this.getAttribute('alt') || '画像を読み込めません';
-        const src = this.getAttribute('src') || '';
+        const rawAlt = this.getAttribute('alt') || '';
+        const displayAlt = rawAlt || '画像を読み込めません';
+        const title = this.getAttribute('title') || '';
+        const widthAttr = this.style.width ? String(parseInt(this.style.width, 10) || '') : (this.getAttribute('width') || '');
+
+        const reason = buildImageErrorReason({
+            origSrc,
+            resolvedPath,
+            imageKind,
+            isNetworkPath,
+            errorCode,
+            errorMessage,
+        });
         
-        // 代替テキスト表示用コンテナを作成
+        // 代替テキスト表示用コンテナを作成（元属性を保持して保存時に壊れないようにする）
         const container = document.createElement('div');
         container.className = 'img-error-container';
         container.setAttribute('contenteditable', 'false');
+        container.setAttribute('data-orig-src', origSrc);
+        container.setAttribute('data-orig-alt', rawAlt);
+        if (title) {
+            container.setAttribute('data-orig-title', title);
+        }
+        if (widthAttr) {
+            container.setAttribute('data-orig-width', widthAttr);
+        }
+        if (errorCode) {
+            container.setAttribute('data-error-code', errorCode);
+        }
         
         const altText = document.createElement('div');
         altText.className = 'img-error-text';
-        altText.textContent = alt;
+        altText.textContent = displayAlt;
+
+        const reasonText = document.createElement('div');
+        reasonText.className = 'img-error-reason';
+        reasonText.textContent = reason;
         
         const srcText = document.createElement('div');
         srcText.className = 'img-error-src';
-        srcText.textContent = '(画像パス: ' + src + ')';
+        srcText.textContent = '(画像パス: ' + origSrc + ')';
         
         container.appendChild(altText);
+        container.appendChild(reasonText);
         container.appendChild(srcText);
         
         // 画像をエラー表示コンテナへ置換

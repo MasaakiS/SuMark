@@ -2,6 +2,23 @@
 
 すべての重要な変更点をここに記録します。セマンティックバージョニングに従います。
 
+## [v2.0.5] - 2026.12.17
+### 修正
+- 各 OS（Windows / macOS / Linux）およびネットワーク共有（UNC パス・NAS・隠しフォルダ等）で Markdown 内の埋め込み画像が表示できない問題を根本修正
+  - `setMarkdown()` 内で `marked` + `DOMPurify` 後のオフスクリーン DOM 上で全 `<img>` のパスを一元解決する方式へ移行（`..` / `./` / 絶対パス / `file://` / UNC / `<...>` / タイトル付き / 参照形式 / シングルクォート HTML に対応）
+  - 元の記述を `data-orig-src` に保持し、Turndown 保存時に元パスをそのまま復元することで、Windows の `http://asset.localhost/` 混入・括弧入りファイル名破損・フォールバック画像の重複保存を防止
+  - `tauri.conf.json` の `assetProtocol.scope` に `requireLiteralLeadingDot: false` と UNC / 拡張パス（`//?/**`, `//?/UNC/**`）を追加
+  - Rust コマンド `read_image_file` を追加し、`assetProtocol` で読み込み失敗したローカル / UNC 画像を `blob:` URL で自動フォールバック表示（PDF 出力も `http://asset.localhost/`・`blob:`・`read_image_file` に対応）
+  - `normalizeFilePath()` の `file://server/share/...` 形式 UNC パス正規化バグを修正
+
+### 改善
+- 外部ネットワーク画像（オフライン・認証必須・リンク切れ）やネットワーク共有の権限エラー・接続断・ファイル不在など、読み込み不可時の原因を `.img-error-reason` として分かりやすく表示（ダークモード対応）
+
+### テスト
+- `npm run test:lint`: CSS-JS整合性チェック通過
+- `cargo check --manifest-path src-tauri/Cargo.toml`: Rustビルドチェック通過
+- Playwright E2E テスト: 286件通過、1件スキップ（`test/playwright/21-image-resolution.spec.js` 6件を追加）
+
 ## [v2.0.4] - 2026.12.16
 ### 修正
 - タスクリスト等で日本語 IME 変換を確定する 1 回目のリターン（Enter）押下時に、変換確定と改行が同時に発生する不具合を修正

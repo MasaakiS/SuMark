@@ -1,6 +1,6 @@
 {
   "productName": "SuMark",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "identifier": "com.sumark.app",
   "mainBinaryName": "SuMark",
   "build": {
@@ -13,9 +13,14 @@
     "security": {
       "assetProtocol": {
         "enable": true,
-        "scope": [
-          "**"
-        ]
+        "scope": {
+          "allow": [
+            "**",
+            "//?/**",
+            "//?/UNC/**"
+          ],
+          "requireLiteralLeadingDot": false
+        }
       },
       "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: https: http:; font-src 'self' data:; connect-src ipc: http://ipc.localhost https://ipc.localhost https://tauri.localhost"
     },

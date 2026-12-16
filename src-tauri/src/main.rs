@@ -223,6 +223,161 @@ fn delete_app_data_file(
     Ok(())
 }
 
+/// 画像読み込みコマンドの戻り値（UNC / ネットワーク共有 / フォールバック用）
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadImageResult {
+    ok: bool,
+    mime_type: Option<String>,
+    base64: Option<String>,
+    error_code: Option<String>,
+    error_message: Option<String>,
+}
+
+fn detect_image_mime(path: &std::path::Path, bytes: &[u8]) -> &'static str {
+    // 拡張子から判定
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        match ext.to_ascii_lowercase().as_str() {
+            "png" => return "image/png",
+            "jpg" | "jpeg" => return "image/jpeg",
+            "gif" => return "image/gif",
+            "webp" => return "image/webp",
+            "svg" => return "image/svg+xml",
+            "bmp" => return "image/bmp",
+            "ico" => return "image/x-icon",
+            "avif" => return "image/avif",
+            "tif" | "tiff" => return "image/tiff",
+            _ => {}
+        }
+    }
+    // マジックバイトによるフォールバック判定
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        "image/gif"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else if bytes.starts_with(b"BM") {
+        "image/bmp"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn classify_io_error(err: &std::io::Error) -> &'static str {
+    use std::io::ErrorKind;
+    match err.kind() {
+        ErrorKind::NotFound => "not_found",
+        ErrorKind::PermissionDenied => "permission_denied",
+        ErrorKind::ConnectionRefused
+        | ErrorKind::ConnectionReset
+        | ErrorKind::ConnectionAborted
+        | ErrorKind::NotConnected
+        | ErrorKind::TimedOut => "network_error",
+        _ => {
+            #[cfg(target_os = "windows")]
+            if let Some(code) = err.raw_os_error() {
+                // Windows エラーコード:
+                // 5: ACCESS_DENIED, 86: INVALID_PASSWORD, 1326: LOGON_FAILURE
+                // 53: BAD_NETPATH, 64: NETNAME_DELETED, 67: BAD_NET_NAME, 1219: SESSION_CREDENTIAL_CONFLICT
+                return match code {
+                    5 | 86 | 1326 => "permission_denied",
+                    53 | 64 | 67 | 1203 | 1219 | 1222 | 1231 => "network_error",
+                    _ => "io_error",
+                };
+            }
+            "io_error"
+        }
+    }
+}
+
+fn normalize_os_path_for_fs(raw_path: &str) -> String {
+    let trimmed = raw_path.trim();
+    #[cfg(target_os = "windows")]
+    {
+        // //server/share/... → \\server\share\..., C:/foo/bar → C:\foo\bar
+        return trimmed.replace('/', "\\");
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        trimmed.to_string()
+    }
+}
+
+/// ローカル/UNCネットワーク共有の画像ファイルを読み込み Base64 + MIME タイプを返す。
+/// assetProtocol で 403 / 失敗した際のフォールバックとして使用する。
+#[tauri::command]
+fn read_image_file(path: String) -> ReadImageResult {
+    const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024; // 50MB 上限
+
+    let os_path_str = normalize_os_path_for_fs(&path);
+    if os_path_str.is_empty() {
+        return ReadImageResult {
+            ok: false,
+            mime_type: None,
+            base64: None,
+            error_code: Some("invalid_path".to_string()),
+            error_message: Some("画像パスが空です".to_string()),
+        };
+    }
+
+    let p = std::path::Path::new(&os_path_str);
+    match std::fs::metadata(p) {
+        Ok(meta) => {
+            if !meta.is_file() {
+                return ReadImageResult {
+                    ok: false,
+                    mime_type: None,
+                    base64: None,
+                    error_code: Some("not_found".to_string()),
+                    error_message: Some("指定パスはファイルではありません".to_string()),
+                };
+            }
+            if meta.len() > MAX_IMAGE_BYTES {
+                return ReadImageResult {
+                    ok: false,
+                    mime_type: None,
+                    base64: None,
+                    error_code: Some("too_large".to_string()),
+                    error_message: Some("画像ファイルサイズが上限（50MB）を超えています".to_string()),
+                };
+            }
+        }
+        Err(err) => {
+            return ReadImageResult {
+                ok: false,
+                mime_type: None,
+                base64: None,
+                error_code: Some(classify_io_error(&err).to_string()),
+                error_message: Some(err.to_string()),
+            };
+        }
+    }
+
+    match std::fs::read(p) {
+        Ok(bytes) => {
+            let mime = detect_image_mime(p, &bytes);
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            ReadImageResult {
+                ok: true,
+                mime_type: Some(mime.to_string()),
+                base64: Some(b64),
+                error_code: None,
+                error_message: None,
+            }
+        }
+        Err(err) => ReadImageResult {
+            ok: false,
+            mime_type: None,
+            base64: None,
+            error_code: Some(classify_io_error(&err).to_string()),
+            error_message: Some(err.to_string()),
+        },
+    }
+}
+
 /// 指定ファイルの最終更新時刻（UNIX エポックからのミリ秒）を返す。
 /// ファイルが存在しない場合は None を返す。
 #[tauri::command]
@@ -318,6 +473,7 @@ fn main() {
             write_app_data_file,
             delete_app_data_file,
             get_file_mtime,
+            read_image_file,
             get_selftest_config,
             finish_selftest
         ])

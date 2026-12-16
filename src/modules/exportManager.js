@@ -21,27 +21,61 @@ async function exportPDF() {
         // クローンからUI要素を除去
         clone.querySelectorAll('.code-copy-container, .code-copy-btn, .toc-delete-btn, .image-resize-handle, .image-copy-btn, .line-numbers-gutter, .code-wrap-btn, .code-block-toolbar').forEach(el => el.remove());
 
-        // PDF出力向けに asset:// / https://asset.localhost/ を Base64 へ変換
-        // macOS では asset://localhost/ENCODED_PATH
-        // Windows では https://asset.localhost/PATH
-        // どちらの形式も処理する
+        // PDF出力向けに asset:// / http(s)://asset.localhost/ / blob: / data-resolved-path を Base64 へ変換
         const allImages = clone.querySelectorAll('img');
         for (const img of allImages) {
             try {
                 const srcAttr = img.getAttribute('src') || '';
-                let imgFilePath = null;
+                if (!srcAttr || srcAttr.startsWith('data:')) continue;
 
-                if (srcAttr.startsWith('asset://localhost/')) {
-                    // macOS形式: asset://localhost/%2Fpath%2Fto%2Ffile
-                    imgFilePath = decodeURIComponent(srcAttr.substring('asset://localhost/'.length));
-                } else if (srcAttr.startsWith('https://asset.localhost/')) {
-                    // Windows形式: https://asset.localhost/path/to/file
-                    imgFilePath = decodeURIComponent(srcAttr.substring('https://asset.localhost/'.length));
+                // 1. blob: URL（UNC / Rustフォールバック画像）の場合は Blob から直接 Base64 化
+                if (srcAttr.startsWith('blob:')) {
+                    try {
+                        const resp = await fetch(srcAttr);
+                        if (resp.ok) {
+                            const blob = await resp.blob();
+                            const buf = await blob.arrayBuffer();
+                            const bytes = new Uint8Array(buf);
+                            let binary = '';
+                            const chunkSize = 8192;
+                            for (let i = 0; i < bytes.length; i += chunkSize) {
+                                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+                            }
+                            const base64 = btoa(binary);
+                            img.setAttribute('src', `data:${blob.type || 'image/png'};base64,${base64}`);
+                            continue;
+                        }
+                    } catch (blobErr) {
+                        console.warn('Blob image fetch failed during PDF export, falling back to path:', blobErr);
+                    }
                 }
 
-                if (!imgFilePath) continue; // asset形式以外の画像（data:, http: など）はスキップ
+                // 2. data-resolved-path または asset:// / http(s)://asset.localhost/ からファイルパスを取得
+                let imgFilePath = img.getAttribute('data-resolved-path') || null;
+                if (!imgFilePath && typeof assetUrlToAbsPath === 'function') {
+                    imgFilePath = assetUrlToAbsPath(srcAttr);
+                } else if (!imgFilePath) {
+                    if (srcAttr.startsWith('asset://localhost/')) {
+                        imgFilePath = decodeURIComponent(srcAttr.substring('asset://localhost/'.length));
+                    } else if (srcAttr.startsWith('http://asset.localhost/')) {
+                        imgFilePath = decodeURIComponent(srcAttr.substring('http://asset.localhost/'.length));
+                    } else if (srcAttr.startsWith('https://asset.localhost/')) {
+                        imgFilePath = decodeURIComponent(srcAttr.substring('https://asset.localhost/'.length));
+                    }
+                }
 
-                // 画像ファイルを読み込む
+                if (!imgFilePath) continue; // 外部 http(s) 画像などはスキップ
+
+                // Rust read_image_file が利用可能なら UNC パスも含めて安全に読み込む
+                if (window.__TAURI__ && typeof invoke === 'function') {
+                    const res = await invoke('read_image_file', { path: imgFilePath });
+                    if (res && res.ok && res.base64) {
+                        img.setAttribute('src', `data:${res.mimeType || 'image/png'};base64,${res.base64}`);
+                        continue;
+                    }
+                }
+
+                // フォールバック: Tauri fs readBinaryFile で読み込む
                 const binaryData = await readBinaryFile(imgFilePath);
 
                 // 拡張子からMIMEタイプを判定

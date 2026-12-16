@@ -12,17 +12,20 @@ function normalizeFilePath(rawPath) {
 
     // file:// スキームを除去する
     if (p.startsWith('file://')) {
-        // file:///C:/... → /C:/... → C:/...
-        // file://server/share/... → //server/share/... (UNC path)
-        // file:////server/share/... → //server/share/... (UNC path alternate form)
-        p = p.replace(/^file:\/\//, '');
-        // Windows の file URL は /C:/... 形式になるため先頭スラッシュを除去
-        if (/^\/[A-Za-z]:\//.test(p)) {
-            p = p.substring(1);
+        const rest = p.substring('file://'.length);
+        if (/^\/[A-Za-z]:[\\/]/.test(rest)) {
+            // file:///C:/... → C:/...
+            p = rest.substring(1);
+        } else if (rest.startsWith('//')) {
+            // file:////server/share/... → //server/share/... (UNC)
+            p = rest;
+        } else if (rest.startsWith('/')) {
+            // file:///Users/... → /Users/... (POSIX)
+            p = rest;
+        } else {
+            // file://server/share/... → //server/share/... (UNC)
+            p = '//' + rest;
         }
-        // file:// 経由のUNCパスは /server/share になりやすいため補正する
-        // file:////server/share は既に //server/share で正しい
-        // file:///C:/... は上の分岐で処理済み
     }
 
     // パーセントエンコード文字（空白・非ASCIIなど）を復号
@@ -58,10 +61,10 @@ async function newFile() {
 async function readAndPrepareMarkdownFile(normalizedFilePath) {
     let contents = await readTextFile(normalizedFilePath);
 
-    // エディタ表示用に相対アセットを解決
+    // 画像パス解決は setMarkdown() 内の DOM ベース一元処理（resolveImagesInDomContainer）で行う。
+    // ここでは CSV リンクの展開のみ実行する。
     const lastSlash = Math.max(normalizedFilePath.lastIndexOf('/'), normalizedFilePath.lastIndexOf('\\'));
     const fileDir = normalizedFilePath.substring(0, lastSlash);
-    contents = resolveRelativeImages(contents, fileDir);
     try {
         contents = await resolveRelativeCsvLinks(contents, fileDir);
     } catch (err) {
@@ -147,7 +150,279 @@ async function openFile() {
     }
 }
 
-// Markdown内の相対画像パスを asset:// URL へ変換（ファイルI/Oなし）
+// ========== 画像パス解決・URL変換（DOMベース一元処理） ==========
+
+/**
+ * パスがネットワーク共有パス（UNC / macOS SMB / Linux GVFS 等）か判定する
+ * @param {string} p
+ * @returns {boolean}
+ */
+function isNetworkFilePath(p) {
+    if (!p || typeof p !== 'string') return false;
+    const normalized = p.replace(/\\/g, '/');
+    return (
+        normalized.startsWith('//') ||
+        /^\/Volumes\//i.test(normalized) ||
+        /^\/run\/user\/\d+\/gvfs\//i.test(normalized) ||
+        /^\/mnt\//i.test(normalized)
+    );
+}
+
+/**
+ * Tauri asset プロトコル URL か判定する（macOS / Linux / Windows HTTP・HTTPS 全形式対応）
+ * @param {string} url
+ * @returns {boolean}
+ */
+function isAssetProtocolUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    return (
+        url.startsWith('asset://localhost/') ||
+        url.startsWith('http://asset.localhost/') ||
+        url.startsWith('https://asset.localhost/')
+    );
+}
+
+/**
+ * Tauri asset プロトコル URL をローカル/UNC 絶対パスへデコードする
+ * @param {string} url
+ * @returns {string|null}
+ */
+function assetUrlToAbsPath(url) {
+    if (!url || typeof url !== 'string') return null;
+    const prefixes = [
+        'asset://localhost/',
+        'http://asset.localhost/',
+        'https://asset.localhost/',
+    ];
+    for (const prefix of prefixes) {
+        if (url.startsWith(prefix)) {
+            const raw = url.substring(prefix.length);
+            try {
+                return normalizeFilePath(decodeURIComponent(raw));
+            } catch (e) {
+                return normalizeFilePath(raw);
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * 基準ディレクトリと相対/絶対パスから正規化済み絶対パスを生成する。
+ * `..` や `.` を安全に解決し、POSIXルート(`/`)・Windowsドライブ(`C:`)・UNC(`//server/share`)の境界を壊さない。
+ * @param {string|null} baseDir
+ * @param {string} rawPath
+ * @returns {string|null}
+ */
+function resolveAbsoluteImagePath(baseDir, rawPath) {
+    if (!rawPath || typeof rawPath !== 'string') return null;
+
+    let target = rawPath.trim();
+    if (target.startsWith('<') && target.endsWith('>') && target.length > 2) {
+        target = target.slice(1, -1).trim();
+    }
+
+    // file:// URL はローカル/UNC絶対パスへ正規化
+    if (/^file:\/\//i.test(target)) {
+        return normalizeFilePath(target);
+    }
+
+    // パーセントエンコード（Notion書き出し・VS Code等）を安全に復号
+    let decoded = target;
+    try {
+        decoded = decodeURIComponent(target);
+    } catch (e) {
+        decoded = target;
+    }
+
+    const isTargetUNC = /^\\\\|^\/\//.test(decoded);
+    decoded = decoded.replace(/\\/g, '/');
+
+    // 絶対パス判定: UNC / Windows ドライブ / POSIX ルート
+    if (isTargetUNC) {
+        return normalizeDotSegments('//' + decoded.substring(2).replace(/\/+/g, '/'));
+    }
+    if (/^[A-Za-z]:\//.test(decoded)) {
+        return normalizeDotSegments(decoded.replace(/\/+/g, '/'));
+    }
+    if (decoded.startsWith('/')) {
+        return normalizeDotSegments(decoded.replace(/\/+/g, '/'));
+    }
+
+    // 相対パス: baseDir が無ければ解決不可
+    if (!baseDir) return null;
+
+    const normalizedBase = normalizeFilePath(baseDir).replace(/\/$/, '');
+    return normalizeDotSegments(normalizedBase + '/' + decoded);
+}
+
+/**
+ * パス中の `.` / `..` セグメントを安全に正規化する（UNC・Windowsドライブ・POSIX対応）
+ * @param {string} fullPath
+ * @returns {string}
+ */
+function normalizeDotSegments(fullPath) {
+    if (!fullPath) return fullPath;
+
+    let prefix = '';
+    let rest = fullPath;
+
+    if (fullPath.startsWith('//')) {
+        // UNC: //server/share/... → プレフィックスとして //server/share を保護
+        const parts = fullPath.substring(2).split('/').filter(Boolean);
+        if (parts.length >= 2) {
+            prefix = '//' + parts[0] + '/' + parts[1];
+            rest = parts.slice(2).join('/');
+        } else {
+            return fullPath;
+        }
+    } else if (/^[A-Za-z]:\//.test(fullPath)) {
+        // Windows: C:/...
+        prefix = fullPath.substring(0, 2);
+        rest = fullPath.substring(3);
+    } else if (fullPath.startsWith('/')) {
+        // POSIX: /...
+        prefix = '';
+        rest = fullPath.substring(1);
+    }
+
+    const segments = [];
+    for (const seg of rest.split('/')) {
+        if (!seg || seg === '.') continue;
+        if (seg === '..') {
+            if (segments.length > 0) {
+                segments.pop();
+            }
+        } else {
+            segments.push(seg);
+        }
+    }
+
+    if (fullPath.startsWith('//')) {
+        return segments.length > 0 ? prefix + '/' + segments.join('/') : prefix;
+    }
+    if (/^[A-Za-z]:\//.test(fullPath)) {
+        return prefix + '/' + segments.join('/');
+    }
+    if (fullPath.startsWith('/')) {
+        return '/' + segments.join('/');
+    }
+    return segments.join('/');
+}
+
+/**
+ * <img> の src 属性値を解析し、表示用 URL と元パス情報を返す
+ * @param {string} rawSrc
+ * @param {string|null} baseFilePath
+ * @returns {{ kind: string, origSrc: string, resolvedPath: string|null, displayUrl: string, isNetworkPath: boolean }}
+ */
+function resolveImageSource(rawSrc, baseFilePath) {
+    const origSrc = String(rawSrc || '').trim();
+    if (!origSrc) {
+        return { kind: 'empty', origSrc: '', resolvedPath: null, displayUrl: '', isNetworkPath: false };
+    }
+
+    if (/^data:/i.test(origSrc)) {
+        return { kind: 'data', origSrc, resolvedPath: null, displayUrl: origSrc, isNetworkPath: false };
+    }
+    if (/^blob:/i.test(origSrc)) {
+        return { kind: 'blob', origSrc, resolvedPath: null, displayUrl: origSrc, isNetworkPath: false };
+    }
+    if (isAssetProtocolUrl(origSrc)) {
+        const abs = assetUrlToAbsPath(origSrc);
+        return {
+            kind: 'asset',
+            origSrc,
+            resolvedPath: abs,
+            displayUrl: origSrc,
+            isNetworkPath: isNetworkFilePath(abs || ''),
+        };
+    }
+    if (/^https?:\/\//i.test(origSrc)) {
+        return { kind: 'web', origSrc, resolvedPath: null, displayUrl: origSrc, isNetworkPath: true };
+    }
+
+    // ローカル / UNC / file:// / 相対パス
+    let baseDir = null;
+    if (baseFilePath) {
+        const normalizedFile = normalizeFilePath(baseFilePath);
+        const lastSlash = normalizedFile.lastIndexOf('/');
+        if (lastSlash >= 0) {
+            baseDir = normalizedFile.substring(0, lastSlash);
+        }
+    }
+
+    const resolvedPath = resolveAbsoluteImagePath(baseDir, origSrc);
+    if (!resolvedPath) {
+        return { kind: 'local', origSrc, resolvedPath: null, displayUrl: origSrc, isNetworkPath: false };
+    }
+
+    const isNet = isNetworkFilePath(resolvedPath);
+    let displayUrl = origSrc;
+    if (typeof window !== 'undefined' && window.__TAURI__ && typeof testConvertFileSrc === 'function') {
+        try {
+            const converted = testConvertFileSrc(resolvedPath);
+            if (converted) {
+                displayUrl = converted;
+            }
+        } catch (err) {
+            console.warn('[resolveImageSource] convertFileSrc failed:', resolvedPath, err);
+        }
+    }
+
+    return {
+        kind: 'local',
+        origSrc,
+        resolvedPath,
+        displayUrl,
+        isNetworkPath: isNet,
+    };
+}
+
+/**
+ * オフスクリーン DOM / コンテナ内の全 <img> 要素の src を表示用 URL へ一元解決し、
+ * 元の Markdown 記述を data-orig-src に保持する。
+ * @param {DocumentFragment|Element} container
+ * @param {string|null} baseFilePath
+ */
+function resolveImagesInDomContainer(container, baseFilePath) {
+    if (!container || !container.querySelectorAll) return;
+
+    const images = container.querySelectorAll('img');
+    images.forEach((img) => {
+        const existingOrig = img.getAttribute('data-orig-src');
+        const currentSrc = img.getAttribute('src') || '';
+        const sourceToResolve = existingOrig !== null ? existingOrig : currentSrc;
+        if (!sourceToResolve) return;
+
+        const info = resolveImageSource(sourceToResolve, baseFilePath);
+
+        // data: / blob: 以外（相対パス・絶対パス・URL等）は元パスを data-orig-src に保持
+        if (info.kind === 'local' || info.kind === 'web') {
+            if (existingOrig === null) {
+                img.setAttribute('data-orig-src', info.origSrc);
+            }
+        }
+
+        if (info.resolvedPath) {
+            img.setAttribute('data-resolved-path', info.resolvedPath);
+        }
+        if (info.isNetworkPath) {
+            img.setAttribute('data-image-network', '1');
+        }
+        if (info.kind === 'web') {
+            img.setAttribute('data-image-kind', 'web');
+        } else if (info.kind === 'local' || info.kind === 'asset') {
+            img.setAttribute('data-image-kind', 'local');
+        }
+
+        if (info.displayUrl && info.displayUrl !== currentSrc) {
+            img.setAttribute('src', info.displayUrl);
+        }
+    });
+}
+
+// 後方互換ヘルパー（既存テスト・外部呼び出し向け）
 function resolveRelativeImages(markdown, fileDir) {
     // アルゴリズム意図:
     // まず候補を収集し、最後に一括置換することで
@@ -453,27 +728,15 @@ async function resolveImagesForSave(markdown, mdFilePath) {
     const mdFileName = normalizedPath.substring(lastSlash + 1).replace(/\.md$/i, '');
 
     // --- 手順1: asset URL を相対パスへ戻す（コードブロック・インラインコードは保護） ---
-    // macOS: asset://localhost/ENCODED_PATH
-    // Windows: https://asset.localhost/PATH
-    // 両方の形式に対応する
-    function assetUrlToAbsPath(url) {
-        // macOS形式: asset://localhost/%2Fpath%2Fto%2Ffile
-        if (url.startsWith('asset://localhost/')) {
-            return decodeURIComponent(url.substring('asset://localhost/'.length));
-        }
-        // Windows形式: https://asset.localhost/PATH
-        if (url.startsWith('https://asset.localhost/')) {
-            return decodeURIComponent(url.substring('https://asset.localhost/'.length));
-        }
-        return null;
-    }
-
+    // macOS / Linux: asset://localhost/ENCODED_PATH
+    // Windows: http://asset.localhost/PATH または https://asset.localhost/PATH
+    // すべての形式に対応する（data-orig-src を持たない過去データ・手動編集分の救済）
     const applyAssetUrlResolution = (safeMarkdown) => {
         const replacements = [];
         let match;
 
-        // パターン: ![alt](asset://localhost/...) または ![alt](https://asset.localhost/...)
-        const mdAssetRegex = /!\[([^\]]*)\]\(((?:asset:\/\/localhost\/|https:\/\/asset\.localhost\/)[^)]+)\)/g;
+        // パターン: ![alt](asset://localhost/...) / http(s)://asset.localhost/... （括弧入りファイル名にも対応）
+        const mdAssetRegex = /!\[([^\]]*)\]\(((?:asset:\/\/localhost\/|https?:\/\/asset\.localhost\/)[^)]*(?:\([^)]*\)[^)]*)*)\)/g;
         while ((match = mdAssetRegex.exec(safeMarkdown)) !== null) {
             const fullMatch = match[0];
             const alt = match[1];
@@ -485,18 +748,16 @@ async function resolveImagesForSave(markdown, mdFilePath) {
             }
         }
 
-        // パターン: <img src="asset://localhost/..."> / <img src="https://asset.localhost/...">
-        const htmlAssetRegex = /<img\s+src="((?:asset:\/\/localhost\/|https:\/\/asset\.localhost\/)[^"]*)"\s*alt="([^"]*)"(?:\s*width="(\d+)")?\s*\/?>/g;
+        // パターン: <img ... src="asset://localhost/..." ...> / http(s)://asset.localhost/...
+        const htmlAssetRegex = /<img[^>]*src="((?:asset:\/\/localhost\/|https?:\/\/asset\.localhost\/)[^"]*)"[^>]*>/gi;
         while ((match = htmlAssetRegex.exec(safeMarkdown)) !== null) {
             const fullMatch = match[0];
             const assetUrl = match[1];
-            const alt = match[2];
-            const width = match[3];
             const absPath = assetUrlToAbsPath(assetUrl);
             if (absPath && absPath.startsWith(fileDir + '/')) {
                 const relPath = absPath.substring(fileDir.length + 1);
-                const widthAttr = width ? ' width="' + width + '"' : '';
-                replacements.push({ original: fullMatch, replacement: '<img src="' + relPath + '" alt="' + alt + '"' + widthAttr + '>' });
+                const replaced = fullMatch.replace(`src="${assetUrl}"`, () => `src="${relPath}"`);
+                replacements.push({ original: fullMatch, replacement: replaced });
             }
         }
 
