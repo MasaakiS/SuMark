@@ -20,6 +20,9 @@ async function exportPDF() {
 
         // クローンからUI要素を除去
         clone.querySelectorAll('.code-copy-container, .code-copy-btn, .toc-delete-btn, .image-resize-handle, .image-copy-btn, .line-numbers-gutter, .code-wrap-btn, .code-block-toolbar').forEach(el => el.remove());
+        if (typeof clearRecoveredImageMarkers === 'function') {
+            clearRecoveredImageMarkers(clone);
+        }
 
         // PDF出力向けに asset:// / http(s)://asset.localhost/ / blob: / data-resolved-path を Base64 へ変換
         const allImages = clone.querySelectorAll('img');

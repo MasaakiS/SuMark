@@ -452,3 +452,8 @@
 [data-theme="dark"] .img-error-src {
     color: #8b949e;
 }
+
+[data-theme="dark"] .markdown-body img.img-path-recovered {
+    outline-color: #f85149;
+    box-shadow: 0 0 0 4px rgba(248, 81, 73, 0.2);
+}

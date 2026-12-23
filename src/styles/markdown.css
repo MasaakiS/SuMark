@@ -609,6 +609,13 @@ body.table-rect-selecting ::selection {
     border-radius: 4px;
 }
 
+/* Recovered broken asset path image */
+.markdown-body img.img-path-recovered {
+    outline: 2px dashed #e53935;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px rgba(229, 57, 53, 0.12);
+}
+
 /* Image error container */
 .img-error-container {
     display: inline-block;

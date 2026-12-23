@@ -69,6 +69,11 @@
         page-break-inside: avoid;
     }
 
+    .markdown-body img.img-path-recovered {
+        outline: none !important;
+        box-shadow: none !important;
+    }
+
     /* Headings */
     .markdown-body h1,
     .markdown-body h2,

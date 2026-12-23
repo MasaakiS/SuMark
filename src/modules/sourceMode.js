@@ -102,6 +102,21 @@ function syncSourceModeToWysiwygIfNeeded() {
 }
 
 /**
+ * ソースモード表示中に外部から setMarkdown() が呼ばれた場合（ファイルを開く・再読み込み等）、
+ * ソースエディタ（#sourceEditor）の内容を同期する。
+ * @param {string} md
+ */
+function syncSourceEditorFromMarkdown(md) {
+    if (!sourceModeActive) return;
+    const ta = document.getElementById('sourceEditor');
+    if (!ta) return;
+
+    ta.value = typeof md === 'string' ? md : '';
+    sourceModeDirtySinceEnter = false;
+    updateWordCountFromSource();
+}
+
+/**
  * タブ切替後にソースモードの表示内容を新しいアクティブタブへ同期
  */
 function syncWysiwygToSourceModeAfterTabSwitch() {
@@ -271,4 +286,5 @@ if (typeof window !== 'undefined') {
     window.isSourceModeActive = isSourceModeActive;
     window.syncSourceModeToWysiwygIfNeeded = syncSourceModeToWysiwygIfNeeded;
     window.syncWysiwygToSourceModeAfterTabSwitch = syncWysiwygToSourceModeAfterTabSwitch;
+    window.syncSourceEditorFromMarkdown = syncSourceEditorFromMarkdown;
 }

@@ -289,7 +289,9 @@ function configureTurndown() {
             const alt = node.getAttribute('alt') || '';
             const src = node.getAttribute('data-orig-src') || node.getAttribute('src') || '';
             const width = parseInt(node.style.width || node.getAttribute('width'), 10);
-            const title = node.getAttribute('title') || '';
+            const title = node.getAttribute('data-path-recovered') === '1'
+                ? (node.getAttribute('data-recovered-orig-title') || '')
+                : (node.getAttribute('title') || '');
             const titleAttr = title ? ' title="' + title.replace(/"/g, '&quot;') + '"' : '';
             if (width > 0) {
                 return '<img src="' + src + '" alt="' + alt + '"' + titleAttr + ' width="' + width + '">';
@@ -306,7 +308,9 @@ function configureTurndown() {
         replacement: function(content, node) {
             const alt = (node.getAttribute('alt') || '').replace(/([\[\]])/g, '\\$1');
             const origSrc = node.getAttribute('data-orig-src') || '';
-            const title = node.getAttribute('title') || '';
+            const title = node.getAttribute('data-path-recovered') === '1'
+                ? (node.getAttribute('data-recovered-orig-title') || '')
+                : (node.getAttribute('title') || '');
             const formattedSrc = /\s/.test(origSrc) && !(origSrc.startsWith('<') && origSrc.endsWith('>'))
                 ? '<' + origSrc + '>'
                 : origSrc;
@@ -1057,6 +1061,11 @@ function setMarkdown(md, options = {}) {
         // DOMPurify未読込時は警告ログを出す
         if (typeof DOMPurify === 'undefined') {
             console.warn('[WARN] DOMPurify not loaded - XSS protection unavailable');
+        }
+
+        // ソースモード表示中にファイルを開く・再読み込みした場合もソースエディタへ同期
+        if (typeof syncSourceEditorFromMarkdown === 'function') {
+            syncSourceEditorFromMarkdown(md);
         }
     } finally {
         endProgrammaticEditorUpdate();

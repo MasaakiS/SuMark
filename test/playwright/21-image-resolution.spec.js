@@ -233,4 +233,146 @@ test.describe('画像パス解決・クロスOS・ネットワーク・エラー
         expect(cases.localMissing.reason).toContain('指定されたパスに画像ファイルが見つかりません');
         expect(cases.localMissing.roundtrip).toBe('![不在](images/missing.png)');
     });
+
+    test('旧バージョンで混入した http://asset.localhost/ パスを同一フォルダから赤枠付きで復元し、保存時に相対パスへ修復する', async ({ app }) => {
+        const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+        const result = await app.page.evaluate(async (b64) => {
+            const origTauri = window.__TAURI__;
+            const origInvoke = invoke;
+            const origShowWarn = showWarn;
+            const triedPaths = [];
+            const warnMessages = [];
+
+            window.__TAURI__ = { core: {} };
+            showWarn = (msg) => { warnMessages.push(msg); };
+            invoke = async (cmd, args) => {
+                if (cmd === 'read_image_file') {
+                    triedPaths.push(args.path);
+                    // 元の別VDIパスはアクセス拒否
+                    if (args.path.startsWith('//ProANF-5fc3')) {
+                        return { ok: false, errorCode: 'permission_denied', errorMessage: 'Access is denied' };
+                    }
+                    // 現在の共有フォルダ直下の同名ファイルは存在
+                    if (args.path === '//FSS-2c5c/OnKJ-vol001/work/20261216_移行対応/image 1.png') {
+                        return { ok: true, mimeType: 'image/png', base64: b64 };
+                    }
+                    return { ok: false, errorCode: 'not_found', errorMessage: 'Not found' };
+                }
+                return null;
+            };
+
+            try {
+                const brokenUrl = 'http://asset.localhost/%2F%2FProANF-5fc3.example.net%2Fshare%2FDownloads%2F20261216_%E7%A7%BB%E8%A1%8C%E5%AF%BE%E5%BF%9C%2Fimage%201.png';
+                setMarkdown(`![image.png](${brokenUrl})`, {
+                    baseFilePath: '\\\\FSS-2c5c\\OnKJ-vol001\\work\\20261216_移行対応\\doc.md',
+                });
+
+                await new Promise((resolve) => {
+                    const start = Date.now();
+                    const timer = setInterval(() => {
+                        const img = editor.querySelector('img.img-path-recovered');
+                        if ((img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0) || Date.now() - start > 3000) {
+                            clearInterval(timer);
+                            resolve();
+                        }
+                    }, 30);
+                });
+
+                // デバウンス通知（300ms）を待機
+                await new Promise((r) => setTimeout(r, 400));
+
+                const img = editor.querySelector('img');
+                const beforeClear = {
+                    hasRecoveredClass: img ? img.classList.contains('img-path-recovered') : false,
+                    dataPathRecovered: img ? img.getAttribute('data-path-recovered') : null,
+                    origSrc: img ? img.getAttribute('data-orig-src') : null,
+                    resolvedPath: img ? img.getAttribute('data-resolved-path') : null,
+                    title: img ? img.getAttribute('title') : null,
+                    naturalWidth: img ? img.naturalWidth : 0,
+                    markdown: getMarkdown(),
+                };
+
+                // 保存完了時のマーカー解除を確認
+                clearRecoveredImageMarkers(editor);
+                const afterClear = {
+                    hasRecoveredClass: img ? img.classList.contains('img-path-recovered') : false,
+                    title: img ? img.getAttribute('title') : null,
+                };
+
+                return { triedPaths, warnMessages, beforeClear, afterClear };
+            } finally {
+                window.__TAURI__ = origTauri;
+                invoke = origInvoke;
+                showWarn = origShowWarn;
+            }
+        }, pngBase64);
+
+        expect(result.beforeClear.hasRecoveredClass).toBe(true);
+        expect(result.beforeClear.dataPathRecovered).toBe('1');
+        expect(result.beforeClear.naturalWidth).toBe(1);
+        expect(result.beforeClear.origSrc).toBe('image%201.png');
+        expect(result.beforeClear.resolvedPath).toBe('//FSS-2c5c/OnKJ-vol001/work/20261216_移行対応/image 1.png');
+        expect(result.beforeClear.title).toContain('旧形式の画像パスを同一フォルダから復元表示しています');
+        // ツールチップ文字列が Markdown title として混入せず、相対パスのみに修復されること
+        expect(result.beforeClear.markdown).toBe('![image.png](image%201.png)');
+        expect(result.warnMessages.some((m) => m.includes('1 件を同一フォルダから復元表示しました'))).toBe(true);
+
+        // 保存後の赤枠・ツールチップ解除
+        expect(result.afterClear.hasRecoveredClass).toBe(false);
+        expect(result.afterClear.title).toBeNull();
+    });
+
+    test('サブフォルダ構成（images/pic.png 等）の壊れた asset URL はサブフォルダ側を優先して復元する', async ({ app }) => {
+        const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+        const result = await app.page.evaluate(async (b64) => {
+            const origTauri = window.__TAURI__;
+            const origInvoke = invoke;
+            const origShowWarn = showWarn;
+            window.__TAURI__ = { core: {} };
+            showWarn = () => {};
+            invoke = async (cmd, args) => {
+                if (cmd === 'read_image_file') {
+                    if (args.path === 'D:/moved/project/images/pic.png') {
+                        return { ok: true, mimeType: 'image/png', base64: b64 };
+                    }
+                    return { ok: false, errorCode: 'not_found', errorMessage: 'Not found' };
+                }
+                return null;
+            };
+
+            try {
+                setMarkdown('<img src="http://asset.localhost/C%3A%2Fold%2Fproject%2Fimages%2Fpic.png" alt="図" width="320">', {
+                    baseFilePath: 'D:\\moved\\project\\readme.md',
+                });
+
+                await new Promise((resolve) => {
+                    const start = Date.now();
+                    const timer = setInterval(() => {
+                        const img = editor.querySelector('img.img-path-recovered');
+                        if ((img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0) || Date.now() - start > 3000) {
+                            clearInterval(timer);
+                            resolve();
+                        }
+                    }, 30);
+                });
+
+                const img = editor.querySelector('img');
+                return {
+                    origSrc: img ? img.getAttribute('data-orig-src') : null,
+                    resolvedPath: img ? img.getAttribute('data-resolved-path') : null,
+                    markdown: getMarkdown(),
+                };
+            } finally {
+                window.__TAURI__ = origTauri;
+                invoke = origInvoke;
+                showWarn = origShowWarn;
+            }
+        }, pngBase64);
+
+        expect(result.origSrc).toBe('images/pic.png');
+        expect(result.resolvedPath).toBe('D:/moved/project/images/pic.png');
+        expect(result.markdown).toBe('<img src="images/pic.png" alt="図" width="320">');
+    });
 });

@@ -380,6 +380,63 @@ function resolveImageSource(rawSrc, baseFilePath) {
 }
 
 /**
+ * 相対画像パス内の空白文字のみをパーセントエンコードする（日本語等の可読性を維持）
+ * Markdown 記法と HTML <img> 属性の両方で安全に扱える形式にする。
+ * @param {string} relPath
+ * @returns {string}
+ */
+function encodeRelativeImagePath(relPath) {
+    if (!relPath || typeof relPath !== 'string') return '';
+    return relPath.replace(/\s/g, (ch) => encodeURIComponent(ch));
+}
+
+/**
+ * 旧バージョンで混入した Tauri asset URL の参照先が見つからない場合に、
+ * 現在開いている MD ファイルの基準ディレクトリから同名画像の復元候補を生成する。
+ * @param {string} brokenAbsPath
+ * @param {string|null} baseDir
+ * @returns {Array<{ absPath: string, relPath: string }>}
+ */
+function buildAssetRecoveryCandidates(brokenAbsPath, baseDir) {
+    if (!brokenAbsPath || !baseDir) return [];
+
+    const cleanBroken = String(brokenAbsPath).split(/[?#]/)[0].replace(/\\/g, '/');
+    const brokenParts = cleanBroken.split('/').filter(Boolean);
+    if (brokenParts.length === 0) return [];
+
+    const fileName = brokenParts[brokenParts.length - 1];
+    if (!fileName || fileName === '.' || fileName === '..') return [];
+
+    const parentDirName = brokenParts.length >= 2 ? brokenParts[brokenParts.length - 2] : '';
+    const normBaseDir = normalizeFilePath(baseDir).replace(/\/$/, '');
+    if (!normBaseDir) return [];
+
+    const baseParts = normBaseDir.split('/').filter(Boolean);
+    const baseDirName = baseParts.length > 0 ? baseParts[baseParts.length - 1] : '';
+
+    const candidates = [];
+    const seen = new Set();
+    const pushCandidate = (absPath, rawRelPath) => {
+        if (!absPath || seen.has(absPath)) return;
+        seen.add(absPath);
+        candidates.push({
+            absPath,
+            relPath: encodeRelativeImagePath(rawRelPath),
+        });
+    };
+
+    // 1. サブフォルダ構成が一致する場合（例: images/pic.png 等）を優先
+    if (parentDirName && parentDirName !== '.' && parentDirName !== '..' && parentDirName !== baseDirName) {
+        pushCandidate(normBaseDir + '/' + parentDirName + '/' + fileName, parentDirName + '/' + fileName);
+    }
+
+    // 2. 同一フォルダ直下の同名ファイル
+    pushCandidate(normBaseDir + '/' + fileName, fileName);
+
+    return candidates;
+}
+
+/**
  * オフスクリーン DOM / コンテナ内の全 <img> 要素の src を表示用 URL へ一元解決し、
  * 元の Markdown 記述を data-orig-src に保持する。
  * @param {DocumentFragment|Element} container
@@ -387,6 +444,15 @@ function resolveImageSource(rawSrc, baseFilePath) {
  */
 function resolveImagesInDomContainer(container, baseFilePath) {
     if (!container || !container.querySelectorAll) return;
+
+    let baseDir = null;
+    if (baseFilePath) {
+        const normalizedBaseFile = normalizeFilePath(baseFilePath);
+        const lastSlash = normalizedBaseFile.lastIndexOf('/');
+        if (lastSlash >= 0) {
+            baseDir = normalizedBaseFile.substring(0, lastSlash);
+        }
+    }
 
     const images = container.querySelectorAll('img');
     images.forEach((img) => {
@@ -397,11 +463,15 @@ function resolveImagesInDomContainer(container, baseFilePath) {
 
         const info = resolveImageSource(sourceToResolve, baseFilePath);
 
-        // data: / blob: 以外（相対パス・絶対パス・URL等）は元パスを data-orig-src に保持
-        if (info.kind === 'local' || info.kind === 'web') {
+        // data: / blob: 以外（相対パス・絶対パス・URL・asset URL等）は元パスを data-orig-src に保持
+        if (info.kind === 'local' || info.kind === 'web' || info.kind === 'asset') {
             if (existingOrig === null) {
                 img.setAttribute('data-orig-src', info.origSrc);
             }
+        }
+
+        if (baseDir) {
+            img.setAttribute('data-base-dir', baseDir);
         }
 
         if (info.resolvedPath) {
@@ -650,6 +720,9 @@ async function saveFile(defaultPath = null) {
             if (elapsed >= 30) {
                 showError('保存に30秒以上かかりました（' + elapsed.toFixed(1) + '秒）。ファイルサイズやストレージの状態をご確認ください。');
             }
+            if (typeof clearRecoveredImageMarkers === 'function') {
+                clearRecoveredImageMarkers(editor);
+            }
             tab.filePath = normalizeFilePath(filePath);
             tab.title = tab.filePath.split('/').pop().split('\\').pop();
             tab.content = editor.innerHTML;
@@ -690,6 +763,9 @@ async function saveAsFile() {
             let markdown = getMarkdown();
             markdown = await resolveImagesForSave(markdown, filePath);
             await writeTextFile(filePath, markdown);
+            if (typeof clearRecoveredImageMarkers === 'function') {
+                clearRecoveredImageMarkers(editor);
+            }
             tab.filePath = normalizeFilePath(filePath);
             tab.title = tab.filePath.split('/').pop().split('\\').pop();
             tab.content = editor.innerHTML;

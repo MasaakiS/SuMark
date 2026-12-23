@@ -16,6 +16,48 @@ let processedImages = new WeakSet();
 let failedImages = new WeakSet();
 // フォールバックで生成した blob: URL を管理し、アプリ終了時に解放
 const managedImageBlobUrls = new Set();
+// 旧 asset URL からの自動復元通知をデバウンス集約
+let recoveredImageNotifyCount = 0;
+let recoveredImageNotifyTimer = null;
+
+function scheduleRecoveredImageNotice() {
+    recoveredImageNotifyCount++;
+    if (recoveredImageNotifyTimer) {
+        clearTimeout(recoveredImageNotifyTimer);
+    }
+    recoveredImageNotifyTimer = setTimeout(() => {
+        const count = recoveredImageNotifyCount;
+        recoveredImageNotifyCount = 0;
+        recoveredImageNotifyTimer = null;
+        if (count > 0 && typeof showWarn === 'function') {
+            showWarn(
+                '旧形式の画像パス ' + count + ' 件を同一フォルダから復元表示しました（赤枠の画像）。内容を確認のうえ保存すると相対パスへ修復されます。'
+            );
+        }
+    }, 300);
+}
+
+/**
+ * 復元表示マーカー（赤枠クラス・復元用ツールチップ）を除去する（保存完了時・PDF出力時）
+ * @param {Element|DocumentFragment} container
+ */
+function clearRecoveredImageMarkers(container) {
+    if (!container || !container.querySelectorAll) return;
+    container.querySelectorAll('img.img-path-recovered, img[data-path-recovered="1"]').forEach((img) => {
+        img.classList.remove('img-path-recovered');
+        img.removeAttribute('data-path-recovered');
+        img.removeAttribute('data-recovered-from');
+        if (img.hasAttribute('data-recovered-orig-title')) {
+            const origTitle = img.getAttribute('data-recovered-orig-title') || '';
+            if (origTitle) {
+                img.setAttribute('title', origTitle);
+            } else {
+                img.removeAttribute('title');
+            }
+            img.removeAttribute('data-recovered-orig-title');
+        }
+    });
+}
 
 function releaseAllManagedImageBlobUrls() {
     managedImageBlobUrls.forEach((url) => {
@@ -117,6 +159,8 @@ async function tryRustImageFallback(img) {
     }
 
     const srcAttr = img.getAttribute('src') || '';
+    const origSrc = img.getAttribute('data-orig-src') || srcAttr;
+    const isBrokenAssetUrl = typeof isAssetProtocolUrl === 'function' && isAssetProtocolUrl(origSrc);
     const resolvedPath =
         img.getAttribute('data-resolved-path') ||
         (typeof assetUrlToAbsPath === 'function' ? assetUrlToAbsPath(srcAttr) : null);
@@ -126,6 +170,26 @@ async function tryRustImageFallback(img) {
     }
 
     img.dataset.fallbackAttempted = '1';
+
+    const syncUnmodifiedTabSnapshot = () => {
+        if (typeof editor === 'undefined' || !editor || !editor.contains(img)) return;
+        const activeTab = typeof getActiveTab === 'function' ? getActiveTab() : null;
+        if (!activeTab || activeTab.isModified) return;
+        const imgBaseDir = img.getAttribute('data-base-dir') || '';
+        if (imgBaseDir && activeTab.filePath && typeof normalizeFilePath === 'function') {
+            const normTab = normalizeFilePath(activeTab.filePath);
+            const tabDir = normTab.substring(0, normTab.lastIndexOf('/'));
+            if (tabDir && tabDir !== imgBaseDir) return;
+        }
+        activeTab.content = editor.innerHTML;
+        if (typeof undoStack !== 'undefined' && Array.isArray(undoStack) && undoStack.length === 1 && undoStack[0]) {
+            if (typeof undoStack[0] === 'string') {
+                undoStack[0] = editor.innerHTML;
+            } else if (typeof undoStack[0].html === 'string') {
+                undoStack[0].html = editor.innerHTML;
+            }
+        }
+    };
 
     try {
         let res = await invoke('read_image_file', { path: resolvedPath });
@@ -145,12 +209,59 @@ async function tryRustImageFallback(img) {
             const blobUrl = createManagedImageBlobUrl(res.base64, res.mimeType);
             failedImages.delete(img);
             img.setAttribute('src', blobUrl);
-
-            const activeTab = typeof getActiveTab === 'function' ? getActiveTab() : null;
-            if (activeTab && !activeTab.isModified && typeof editor !== 'undefined' && editor) {
-                activeTab.content = editor.innerHTML;
-            }
+            syncUnmodifiedTabSnapshot();
             return { recovered: true };
+        }
+
+        // 旧バージョンの不具合で混入した asset:// / http(s)://asset.localhost/ パスが
+        // 別フォルダ・アクセス不可等で開けない場合、現在の MD ファイルと同フォルダの同名画像へフォールバック復元
+        if (isBrokenAssetUrl && typeof buildAssetRecoveryCandidates === 'function') {
+            let baseDir = img.getAttribute('data-base-dir') || '';
+            if (!baseDir && typeof getActiveTab === 'function') {
+                const activeTab = getActiveTab();
+                if (activeTab && activeTab.filePath && typeof normalizeFilePath === 'function') {
+                    const normTab = normalizeFilePath(activeTab.filePath);
+                    const lastSlash = normTab.lastIndexOf('/');
+                    if (lastSlash >= 0) {
+                        baseDir = normTab.substring(0, lastSlash);
+                    }
+                }
+            }
+
+            const candidates = buildAssetRecoveryCandidates(resolvedPath, baseDir);
+            for (const candidate of candidates) {
+                if (candidate.absPath === resolvedPath) continue;
+                try {
+                    const candRes = await invoke('read_image_file', { path: candidate.absPath });
+                    if (candRes && candRes.ok && candRes.base64) {
+                        const blobUrl = createManagedImageBlobUrl(candRes.base64, candRes.mimeType);
+                        failedImages.delete(img);
+                        img.setAttribute('src', blobUrl);
+                        // 次回保存時に自動で相対パスへ修復されるよう元パス・解決先を更新
+                        img.setAttribute('data-orig-src', candidate.relPath);
+                        img.setAttribute('data-resolved-path', candidate.absPath);
+                        img.setAttribute('data-image-kind', 'local');
+                        img.setAttribute('data-path-recovered', '1');
+                        img.setAttribute('data-recovered-from', resolvedPath);
+                        img.classList.add('img-path-recovered');
+                        if (!img.hasAttribute('data-recovered-orig-title')) {
+                            img.setAttribute('data-recovered-orig-title', img.getAttribute('title') || '');
+                        }
+                        img.setAttribute(
+                            'title',
+                            '旧形式の画像パスを同一フォルダから復元表示しています（保存時に相対パスへ修復されます）\n元パス: ' +
+                                resolvedPath +
+                                '\n復元先: ' +
+                                candidate.relPath
+                        );
+                        syncUnmodifiedTabSnapshot();
+                        scheduleRecoveredImageNotice();
+                        return { recovered: true, recoveredFromAsset: true, relPath: candidate.relPath };
+                    }
+                } catch (candErr) {
+                    console.warn('[ImageFallback] asset recovery candidate failed:', candidate.absPath, candErr);
+                }
+            }
         }
 
         return {

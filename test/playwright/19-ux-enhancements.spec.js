@@ -143,6 +143,29 @@ test.describe('WYSIWYG ↔ Markdown ソース切替モード', () => {
 
         expect(await app.page.locator('#sourceEditor').inputValue()).toContain('# タブA');
     });
+
+    test('ソースモード表示のままファイルを開いてもソースエディタに内容が即座に表示される', async ({ app }) => {
+        const result = await app.page.evaluate(async () => {
+            const origReadTextFile = readTextFile;
+            readTextFile = async () => '# 開いたファイル\n\n| 列1 | 列2 |\n| --- | --- |\n| A | B |';
+            try {
+                setSourceMode(true);
+                await openFileFromPath('/tmp/opened-in-source-mode.md');
+                const sourceVal = document.getElementById('sourceEditor').value;
+                const wordCount = document.getElementById('wordCount').textContent;
+                setSourceMode(false);
+                const headingText = editor.querySelector('h1') ? editor.querySelector('h1').textContent : '';
+                return { sourceVal, wordCount, headingText };
+            } finally {
+                readTextFile = origReadTextFile;
+            }
+        });
+
+        expect(result.sourceVal).toContain('# 開いたファイル');
+        expect(result.sourceVal).toContain('| 列1 | 列2 |');
+        expect(result.wordCount).not.toBe('0 文字 | 0 行');
+        expect(result.headingText).toBe('開いたファイル');
+    });
 });
 
 test.describe('ダークモード / テーマ切替', () => {
