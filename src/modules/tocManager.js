@@ -26,6 +26,14 @@ function setupTocDeleteButtons() {
  * エディタ内の見出し要素から目次を生成して挿入する
  */
 function insertTOC() {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && typeof isInsideTableCell === 'function' && isInsideTableCell(sel.anchorNode)) {
+        if (typeof showWarn === 'function') {
+            showWarn('表のセル内では目次を作成できません。');
+        }
+        return;
+    }
+
     const headings = editor.querySelectorAll('h1, h2, h3, h4, h5, h6');
     if (headings.length === 0) {
         return;

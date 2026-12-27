@@ -69,11 +69,16 @@ function switchTab(id) {
         // 現在のタブの状態を保存
         const current = getActiveTab();
         if (current) {
-            // Frontmatter textarea の現在値を属性・textContent へ同期してから innerHTML を退避
+            // Frontmatter / 略語定義 textarea の現在値を属性・textContent へ同期してから innerHTML を退避
             editor.querySelectorAll('details.frontmatter-block .frontmatter-textarea').forEach(ta => {
                 ta.textContent = ta.value;
                 const fm = ta.closest('details.frontmatter-block');
                 if (fm) fm.setAttribute('data-frontmatter-raw', ta.value);
+            });
+            editor.querySelectorAll('details.abbr-definitions-block .abbr-textarea').forEach(ta => {
+                ta.textContent = ta.value;
+                const abbrBlock = ta.closest('details.abbr-definitions-block');
+                if (abbrBlock) abbrBlock.setAttribute('data-abbr-raw', ta.value);
             });
             current.content = editor.innerHTML;
             current.scrollTop = editor.parentElement.scrollTop;
@@ -157,12 +162,18 @@ function switchTab(id) {
     // トグルブロック（details/summary）をセットアップ
     setupToggleBlocks();
 
-    // コールアウト・YAML Frontmatter を復元
+    // コールアウト・YAML Frontmatter・脚注・略語定義を復元
     if (typeof setupCalloutBlocks === 'function') {
         setupCalloutBlocks(editor);
     }
     if (typeof setupFrontmatterBlocks === 'function') {
         setupFrontmatterBlocks(editor);
+    }
+    if (typeof setupFootnoteInteractions === 'function') {
+        setupFootnoteInteractions(editor);
+    }
+    if (typeof setupAbbrDefinitionsBlocks === 'function') {
+        setupAbbrDefinitionsBlocks(editor);
     }
 
     // TOC コンテナを復元

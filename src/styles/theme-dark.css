@@ -457,3 +457,90 @@
     outline-color: #f85149;
     box-shadow: 0 0 0 4px rgba(248, 81, 73, 0.2);
 }
+
+/* Extended Markdown Syntax (Dark) */
+[data-theme="dark"] .markdown-body mark {
+    background-color: rgba(250, 204, 21, 0.28);
+    color: #f0f6fc;
+}
+
+[data-theme="dark"] .toolbar-mark-icon {
+    background-color: rgba(250, 204, 21, 0.35);
+    color: #f0f6fc;
+}
+
+[data-theme="dark"] .markdown-body a.footnote-ref-link,
+[data-theme="dark"] .markdown-body a.footnote-backref {
+    color: #58a6ff;
+}
+
+[data-theme="dark"] .markdown-body a.footnote-ref-link:hover {
+    background-color: rgba(88, 166, 255, 0.16);
+}
+
+[data-theme="dark"] .markdown-body .footnotes-section {
+    color: #8b949e;
+}
+
+[data-theme="dark"] .markdown-body hr.footnotes-sep {
+    border-top-color: #30363d;
+}
+
+[data-theme="dark"] .markdown-body .footnote-highlight {
+    background-color: rgba(250, 204, 21, 0.24) !important;
+}
+
+[data-theme="dark"] .markdown-body dl dt {
+    color: #f0f6fc;
+}
+
+[data-theme="dark"] .markdown-body dl dd {
+    border-left-color: #30363d;
+    color: #c9d1d9;
+}
+
+[data-theme="dark"] .markdown-body abbr {
+    text-decoration-color: #8b949e;
+}
+
+[data-theme="dark"] .markdown-body details.abbr-definitions-block {
+    border-color: #30363d;
+    background-color: #22262c;
+}
+
+[data-theme="dark"] .markdown-body details.abbr-definitions-block > summary.abbr-summary {
+    color: #8b949e;
+}
+
+[data-theme="dark"] .markdown-body .abbr-badge {
+    background-color: rgba(56, 139, 253, 0.2);
+    color: #79c0ff;
+}
+
+[data-theme="dark"] .markdown-body .abbr-label {
+    color: #e6edf3;
+}
+
+[data-theme="dark"] .markdown-body .abbr-preview {
+    color: #8b949e;
+}
+
+[data-theme="dark"] .markdown-body .abbr-delete-btn {
+    color: #8b949e;
+}
+
+[data-theme="dark"] .markdown-body .abbr-delete-btn:hover {
+    background-color: rgba(248, 81, 73, 0.16);
+    color: #ff7b72;
+}
+
+[data-theme="dark"] .markdown-body .abbr-editor-wrap {
+    border-top-color: #30363d;
+    background-color: #161b22;
+}
+
+[data-theme="dark"] .markdown-body .abbr-textarea {
+    border-color: #30363d;
+    background-color: #0d1117;
+    color: #e6edf3;
+}

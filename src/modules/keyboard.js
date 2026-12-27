@@ -103,9 +103,9 @@ function handleKeyDown(e) {
         }
     }
 
-    // 矩形選択中のCopyは、Windows WebView2でcopyイベントがeditorへ届かない場合にも
-    // TSVを出力できるようClipboard APIへ補助的に直接書き込む。
-    if (hasRectTableSelection && mod && e.key.toLowerCase() === 'c') {
+    // 矩形選択中のCopy（Cmd/Ctrl+C）は、Windows WebView2でcopyイベントが
+    // editorへ届かない場合にもHTML+TSVを出力できるようClipboard APIへ補助的に直接書き込む。
+    if (hasRectTableSelection && mod && !e.shiftKey && e.key.toLowerCase() === 'c') {
         if (typeof copyRectSelectionWithClipboardApi === 'function') {
             copyRectSelectionWithClipboardApi();
         }
@@ -554,6 +554,14 @@ function handleKeyDown(e) {
                     document.execCommand('strikethrough');
                 }
                 break;
+            case 'h':
+                if (e.shiftKey) {
+                    e.preventDefault();
+                    if (typeof applyHighlight === 'function') {
+                        applyHighlight();
+                    }
+                }
+                break;
             // Cmd+Z / Cmd+Shift+Z（undo/redo）は上で処理済み
         }
     }
@@ -645,6 +653,9 @@ function insertLineBreakInTableCell(cell, currentRange) {
     newRange.collapse(true);
     sel.removeAllRanges();
     sel.addRange(newRange);
+    if (typeof scrollCaretIntoEditorView === 'function') {
+        scrollCaretIntoEditorView(cell);
+    }
 
     markModified();
 }
@@ -943,6 +954,9 @@ function handleEnterKey(e) {
         }
 
         if (preEl) updateLineNumbers(preEl);
+        if (typeof scrollCaretIntoEditorView === 'function') {
+            scrollCaretIntoEditorView(preEl || targetEl);
+        }
         markModified();
         return;
     }
@@ -1035,6 +1049,9 @@ function handleEnterKey(e) {
                 newRange.collapse(true);
                 sel2.removeAllRanges();
                 sel2.addRange(newRange);
+                if (typeof scrollElementIntoEditorView === 'function') {
+                    scrollElementIntoEditorView(newLi);
+                }
             } else {
                 // フォールバック: テキストノードが無ければ setCursorTo を使う
                 setCursorTo(newLi);
@@ -1285,6 +1302,9 @@ function handleTabKey(e) {
                         range.collapse(true);
                         sel.removeAllRanges();
                         sel.addRange(range);
+                        if (typeof scrollElementIntoEditorView === 'function') {
+                            scrollElementIntoEditorView(targetCell);
+                        }
 
                         if (createdRow) {
                             markModified();

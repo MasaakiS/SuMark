@@ -276,6 +276,9 @@ function insertCallout(type = 'note') {
         sel.removeAllRanges();
         sel.addRange(newRange);
     }
+    if (typeof scrollElementIntoEditorView === 'function') {
+        scrollElementIntoEditorView(bq);
+    }
 
     if (typeof markModified === 'function') markModified();
     if (typeof saveEditorState === 'function') saveEditorState();

@@ -115,6 +115,15 @@
             <button id="codeBtn" class="toolbar-btn" title="インラインコード (Cmd/Ctrl+E)">
                 <code>&lt;/&gt;</code>
             </button>
+            <button id="highlightBtn" class="toolbar-btn" title="ハイライト / マーカー (Cmd/Ctrl+Shift+H)">
+                <mark class="toolbar-mark-icon">H</mark>
+            </button>
+            <button id="supBtn" class="toolbar-btn" title="上付き文字">
+                <span>X<sup>2</sup></span>
+            </button>
+            <button id="subBtn" class="toolbar-btn" title="下付き文字">
+                <span>X<sub>2</sub></span>
+            </button>
             <div class="toolbar-divider"></div>
 
             <button id="linkBtn" class="toolbar-btn" title="リンク (Cmd/Ctrl+K)">
@@ -376,7 +385,9 @@
     <script src="modules/sessionRecovery.js"></script>
     <script src="modules/fileManager.js"></script>
     <script src="modules/exportManager.js"></script>
+    <script src="modules/richCopy.js"></script>
     <script src="modules/markdownExtensions.js"></script>
+    <script src="modules/markdownExtendedSyntax.js"></script>
     <script src="modules/markdown.js"></script>
     <script src="modules/autoConvert.js"></script>
     <script src="modules/keyboard.js"></script>

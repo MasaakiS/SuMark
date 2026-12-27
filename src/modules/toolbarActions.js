@@ -245,6 +245,12 @@ function applyHeading(level) {
     const tag = 'h' + level;
     const sel = window.getSelection();
     if (!sel.rangeCount) return;
+
+    // テーブルセル内での見出し作成を禁止（GFMテーブル構文が崩れるため）
+    if (isInsideTableCell(sel.anchorNode)) {
+        showWarn('表のセル内では見出しを作成できません。');
+        return;
+    }
     
     const block = getParentBlock(sel.anchorNode);
     if (!block) return;
@@ -435,6 +441,58 @@ function applyInlineCode() {
         const text = sel.toString() || 'コード';
         document.execCommand('insertHTML', false, '<code>' + escapeHtml(text) + '</code>\u200B');
     }
+}
+
+/**
+ * 選択範囲へインライン拡張タグ（mark / sup / sub）をトグル適用・解除する
+ */
+function toggleInlineExtensionTag(tagName, placeholderText, canUnwrap) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    if (typeof isInsideProtectedBlock === 'function' && isInsideProtectedBlock(sel.anchorNode, editor)) {
+        return;
+    }
+
+    const upperTag = tagName.toUpperCase();
+    let node = sel.anchorNode;
+    let existing = null;
+    while (node && node !== editor) {
+        if (node.nodeType === 1 && node.tagName === upperTag) {
+            if (!canUnwrap || canUnwrap(node)) {
+                existing = node;
+                break;
+            }
+        }
+        node = node.parentNode;
+    }
+
+    if (existing) {
+        const text = existing.textContent;
+        const textNode = document.createTextNode(text);
+        existing.parentNode.replaceChild(textNode, existing);
+        const range = document.createRange();
+        range.selectNodeContents(textNode);
+        sel.removeAllRanges();
+        sel.addRange(range);
+    } else {
+        const text = sel.toString() || placeholderText;
+        document.execCommand('insertHTML', false, `<${tagName}>` + escapeHtml(text) + `</${tagName}>\u200B`);
+    }
+
+    if (typeof markModified === 'function') markModified();
+    if (typeof saveEditorState === 'function') saveEditorState();
+}
+
+function applyHighlight() {
+    toggleInlineExtensionTag('mark', 'ハイライト');
+}
+
+function applySuperscript() {
+    toggleInlineExtensionTag('sup', '上付き', (el) => !el.classList.contains('footnote-ref'));
+}
+
+function applySubscript() {
+    toggleInlineExtensionTag('sub', '下付き');
 }
 
 // ========== カスタムモーダルダイアログ ==========
@@ -1282,6 +1340,9 @@ function doInsertCodeBlock(lang, savedRange, selectedText) {
         codeRange.selectNodeContents(code);
         sel.removeAllRanges();
         sel.addRange(codeRange);
+        if (typeof scrollElementIntoEditorView === 'function') {
+            scrollElementIntoEditorView(pre);
+        }
 
         // ハイライト中は一時的に入力イベントを抑止
         const wasConverting = isConverting;

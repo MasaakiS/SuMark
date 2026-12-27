@@ -18,26 +18,76 @@ function isTabDelimited(text) {
 }
 
 /**
+ * タブ区切りテキストを2次元配列へパースする（クォートされたセル内改行に対応）
+ * @param {string} text
+ * @returns {string[][]}
+ */
+function parseTsvMatrix(text) {
+    const normalized = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+    if (!normalized) return [];
+
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < normalized.length; i++) {
+        const ch = normalized[i];
+        if (inQuotes) {
+            if (ch === '"') {
+                if (normalized[i + 1] === '"') {
+                    cell += '"';
+                    i++;
+                } else {
+                    inQuotes = false;
+                }
+            } else {
+                cell += ch;
+            }
+        } else {
+            if (ch === '"' && cell.length === 0) {
+                inQuotes = true;
+            } else if (ch === '\t') {
+                row.push(cell);
+                cell = '';
+            } else if (ch === '\n') {
+                row.push(cell);
+                rows.push(row);
+                row = [];
+                cell = '';
+            } else {
+                cell += ch;
+            }
+        }
+    }
+    row.push(cell);
+    rows.push(row);
+    return rows;
+}
+
+/**
  * タブ区切りテキストをHTMLテーブルに変換する
  * 依存: escapeHtml() (utils.js)
  * @param {string} text - タブ区切りテキスト
  * @returns {string} HTMLテーブル文字列
  */
 function tsvToHtmlTable(text) {
-    const lines = text.trim().split('\n');
-    const rows = lines.map(line => line.split('\t'));
+    const rows = parseTsvMatrix(text);
+    if (rows.length === 0) return '';
+
+    const formatCell = (val) => escapeHtml((val || '').trim()).replace(/\n/g, '<br>');
 
     // 最初の行をヘッダーに
     let html = '<table><thead><tr>';
     rows[0].forEach(cell => {
-        html += '<th>' + escapeHtml(cell.trim()) + '</th>';
+        html += '<th>' + formatCell(cell) + '</th>';
     });
     html += '</tr></thead><tbody>';
 
     for (let i = 1; i < rows.length; i++) {
         html += '<tr>';
         rows[i].forEach(cell => {
-            html += '<td>' + escapeHtml((cell || '').trim()) + '</td>';
+            html += '<td>' + formatCell(cell) + '</td>';
         });
         html += '</tr>';
     }
@@ -46,8 +96,47 @@ function tsvToHtmlTable(text) {
 }
 
 /**
+ * テーブルセル内の安全なインライン HTML（改行・ハイライト・太字・斜体・上付き/下付き・コード・リンク等）を保持してサニタイズする
+ * @param {HTMLElement} cell
+ * @returns {string}
+ */
+function sanitizeTableCellHtml(cell) {
+    if (!cell) return '';
+
+    if (typeof DOMPurify === 'undefined') {
+        return escapeHtml(cell.textContent.trim()).replace(/\n/g, '<br>');
+    }
+
+    const clone = cell.cloneNode(true);
+    // ブロック段落 (<p>, <div>) がセル内にある場合は <br> 区切りのインライン表現へ平坦化
+    const blocks = Array.from(clone.querySelectorAll('p, div'));
+    blocks.forEach((blk, idx) => {
+        if (!blk.parentNode) return;
+        const frag = document.createDocumentFragment();
+        if (idx > 0 && blk.previousSibling) {
+            frag.appendChild(document.createElement('br'));
+        }
+        while (blk.firstChild) {
+            frag.appendChild(blk.firstChild);
+        }
+        blk.parentNode.replaceChild(frag, blk);
+    });
+
+    const sanitized = DOMPurify.sanitize(clone.innerHTML, {
+        ALLOWED_TAGS: ['br', 'strong', 'b', 'em', 'i', 'del', 's', 'code', 'mark', 'sup', 'sub', 'a', 'abbr'],
+        ALLOWED_ATTR: ['href', 'title'],
+    });
+
+    // 先頭・末尾の不要な空白や単独末尾 <br> を整理
+    return sanitized
+        .replace(/^\s+/, '')
+        .replace(/(?:<br\s*\/?>\s*)+$/i, '')
+        .trim();
+}
+
+/**
  * HTML文字列からテーブルをパースしてクリーンなテーブルHTMLを生成する
- * 依存: escapeHtml() (utils.js)
+ * 依存: escapeHtml() (utils.js), DOMPurify (vendor)
  * @param {string} htmlStr - テーブルを含むHTML文字列
  * @returns {string|null} クリーンなHTMLテーブル文字列、テーブルがなければnull
  */
@@ -64,14 +153,14 @@ function parseHtmlTable(htmlStr) {
     // 最初の行をヘッダーに
     const headerCells = rows[0].querySelectorAll('th, td');
     headerCells.forEach(cell => {
-        html += '<th>' + escapeHtml(cell.textContent.trim()) + '</th>';
+        html += '<th>' + (sanitizeTableCellHtml(cell) || '&nbsp;') + '</th>';
     });
     html += '</tr></thead><tbody>';
 
     for (let i = 1; i < rows.length; i++) {
         html += '<tr>';
         rows[i].querySelectorAll('th, td').forEach(cell => {
-            html += '<td>' + escapeHtml(cell.textContent.trim()) + '</td>';
+            html += '<td>' + (sanitizeTableCellHtml(cell) || '&nbsp;') + '</td>';
         });
         html += '</tr>';
     }

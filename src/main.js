@@ -76,12 +76,13 @@ window.addEventListener('unhandledrejection', function(event) {
 });
 
 // ========== トーストバナー ==========
-// 種別: 'warn'（黄, 3秒）| 'error'（赤, 5秒）
+// 種別: 'warn'（黄, 3秒）| 'error'（赤, 5秒）| 'info'（緑, 2.5秒）
 function showBanner(message, type) {
-    const isWarn = type !== 'error';
-    const bg = isWarn ? '#ffc107' : '#dc3545';
-    const color = isWarn ? '#333' : '#fff';
-    const duration = isWarn ? 3000 : 5000;
+    const isError = type === 'error';
+    const isInfo = type === 'info';
+    const bg = isError ? '#dc3545' : (isInfo ? '#198754' : '#ffc107');
+    const color = (isError || isInfo) ? '#fff' : '#333';
+    const duration = isError ? 5000 : (isInfo ? 2500 : 3000);
 
     const banner = document.createElement('div');
     banner.setAttribute('data-banner-type', type || 'warn');
@@ -110,6 +111,7 @@ function showBanner(message, type) {
     }, duration);
 }
 
+function showInfo(message) { showBanner(message, 'info'); }
 function showWarn(message) { showBanner(message, 'warn'); }
 function showError(message) { showBanner(message, 'error'); }
 
@@ -364,6 +366,9 @@ function init() {
         if (typeof configureMarkedMathExtension === 'function') {
             configureMarkedMathExtension();
         }
+        if (typeof configureMarkedExtendedSyntax === 'function') {
+            configureMarkedExtendedSyntax();
+        }
         console.log('Marked configured');
     }
 
@@ -383,6 +388,9 @@ function init() {
     setupImageViewer();
     setupCodeCopyButtons();
     setupImageErrorHandling();
+    if (typeof setupCleanCopyHandler === 'function') {
+        setupCleanCopyHandler(editor);
+    }
     setupImageMutationObserver(); // エディタに追加された新規画像を監視
     // setupTabKeyboardShortcuts() は呼ばない（N/W は main.js handleKeyDown で処理済み）
     setupZoomKeyboardShortcuts();
@@ -835,6 +843,9 @@ function setupEventListeners() {
         { id: 'italicBtn',    handler: () => document.execCommand('italic') },
         { id: 'strikeBtn',    handler: () => document.execCommand('strikethrough') },
         { id: 'codeBtn',      handler: applyInlineCode },
+        { id: 'highlightBtn', handler: applyHighlight },
+        { id: 'supBtn',       handler: applySuperscript },
+        { id: 'subBtn',       handler: applySubscript },
         { id: 'linkBtn',      handler: insertLink },
         { id: 'imageBtn',     handler: insertImage },
         { id: 'h1Btn',        handler: () => applyHeading(1) },
@@ -1504,6 +1515,124 @@ function getParentBlock(node) {
     return null;
 }
 
+/**
+ * 指定矩形（top / bottom）がエディタのスクロール領域（.editor-container）内に収まるよう
+ * 必要な場合のみ scrollTop を調整する共通ヘルパー。
+ */
+function scrollRectIntoEditorContainer(rect) {
+    if (!rect) return;
+    const container = (typeof editor !== 'undefined' && editor) ? editor.parentElement : null;
+    if (!container || typeof container.getBoundingClientRect !== 'function') return;
+
+    const containerRect = container.getBoundingClientRect();
+    const bottomPadding = 24;
+    const topPadding = 16;
+
+    if (rect.bottom > containerRect.bottom - bottomPadding) {
+        container.scrollTop += (rect.bottom - containerRect.bottom + bottomPadding);
+    } else if (rect.top < containerRect.top + topPadding) {
+        container.scrollTop -= (containerRect.top + topPadding - rect.top);
+    }
+}
+
+/**
+ * カーソル移動先の要素がエディタのスクロール領域（.editor-container）内に収まるよう
+ * 必要な場合のみスクロールを追従させる。
+ * （Enter の preventDefault() による自前段落挿入時にブラウザ標準スクロールが効かない対策）
+ */
+function scrollElementIntoEditorView(element) {
+    if (!element || typeof element.getBoundingClientRect !== 'function') return;
+    const container = (typeof editor !== 'undefined' && editor) ? editor.parentElement : null;
+    if (!container || typeof container.getBoundingClientRect !== 'function') {
+        if (typeof element.scrollIntoView === 'function') {
+            element.scrollIntoView({ block: 'nearest' });
+        }
+        return;
+    }
+
+    const rect = element.getBoundingClientRect();
+    if (rect.height === 0 && rect.top === 0) {
+        if (typeof element.scrollIntoView === 'function') {
+            element.scrollIntoView({ block: 'nearest' });
+        }
+        return;
+    }
+
+    scrollRectIntoEditorContainer(rect);
+}
+
+/**
+ * 現在のキャレット位置（Selection の Range 座標）を基準に
+ * エディタのスクロール領域内へ収まるようスクロールを追従させる。
+ * コードブロック内改行・表セル内改行・ブロック挿入等に対応。
+ * @param {HTMLElement} [fallbackElement] Range 座標が 0 の場合に参照するフォールバック要素
+ */
+function scrollCaretIntoEditorView(fallbackElement) {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        let rect = null;
+
+        const clientRects = range.getClientRects();
+        if (clientRects && clientRects.length > 0) {
+            for (let i = clientRects.length - 1; i >= 0; i--) {
+                if (clientRects[i].height > 0 || clientRects[i].top > 0) {
+                    rect = clientRects[i];
+                    break;
+                }
+            }
+        }
+
+        if (!rect) {
+            const brRect = range.getBoundingClientRect();
+            if (brRect && (brRect.height > 0 || brRect.top > 0)) {
+                rect = brRect;
+            }
+        }
+
+        // コードブロック末尾等で改行直後の Range が (0,0,0,0) を返す場合:
+        // 直前文字の座標から次行の概算位置を算出する
+        if (!rect && range.startContainer && range.startContainer.nodeType === Node.TEXT_NODE && range.startOffset > 0) {
+            try {
+                const probe = document.createRange();
+                probe.setStart(range.startContainer, range.startOffset - 1);
+                probe.setEnd(range.startContainer, range.startOffset);
+                const probeRect = probe.getBoundingClientRect();
+                if (probeRect && (probeRect.height > 0 || probeRect.top > 0)) {
+                    const isAfterNewline = range.startContainer.textContent[range.startOffset - 1] === '\n';
+                    const lineH = probeRect.height > 0 ? probeRect.height : 22;
+                    rect = isAfterNewline
+                        ? { top: probeRect.bottom, bottom: probeRect.bottom + lineH }
+                        : probeRect;
+                }
+            } catch (_) { /* フォールバックへ */ }
+        }
+
+        // <br> 直後等の場合は直前ノードの座標を参照
+        if (!rect && range.startContainer && range.startContainer.nodeType === Node.ELEMENT_NODE && range.startOffset > 0) {
+            const prevNode = range.startContainer.childNodes[range.startOffset - 1];
+            if (prevNode && typeof prevNode.getBoundingClientRect === 'function') {
+                const prevRect = prevNode.getBoundingClientRect();
+                if (prevRect && (prevRect.height > 0 || prevRect.top > 0)) {
+                    const lineH = prevRect.height > 0 ? prevRect.height : 22;
+                    rect = prevNode.nodeName === 'BR'
+                        ? { top: prevRect.bottom, bottom: prevRect.bottom + lineH }
+                        : prevRect;
+                }
+            }
+        }
+
+        if (rect) {
+            scrollRectIntoEditorContainer(rect);
+            return;
+        }
+    }
+
+    if (fallbackElement) {
+        scrollElementIntoEditorView(fallbackElement);
+    }
+}
+
 function setCursorTo(element) {
     const sel = window.getSelection();
     const range = document.createRange();
@@ -1511,6 +1640,7 @@ function setCursorTo(element) {
     range.collapse(false); // 末尾に折りたたむ
     sel.removeAllRanges();
     sel.addRange(range);
+    scrollElementIntoEditorView(element);
 }
 
 function setCursorToEnd(element) {
@@ -1520,6 +1650,7 @@ function setCursorToEnd(element) {
     range.collapse(false);
     sel.removeAllRanges();
     sel.addRange(range);
+    scrollElementIntoEditorView(element);
 }
 
 function updateWordCount() {

@@ -9,6 +9,7 @@
 
 const SOURCE_MODE_WYSIWYG_ONLY_BTN_IDS = [
     'boldBtn', 'italicBtn', 'strikeBtn', 'codeBtn',
+    'highlightBtn', 'supBtn', 'subBtn',
     'linkBtn', 'imageBtn', 'mermaidBtn',
     'h1Btn', 'h2Btn', 'h3Btn',
     'ulBtn', 'olBtn', 'taskBtn',

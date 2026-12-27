@@ -19,7 +19,7 @@ async function exportPDF() {
         const clone = editor.cloneNode(true);
 
         // クローンからUI要素を除去
-        clone.querySelectorAll('.code-copy-container, .code-copy-btn, .toc-delete-btn, .image-resize-handle, .image-copy-btn, .line-numbers-gutter, .code-wrap-btn, .code-block-toolbar').forEach(el => el.remove());
+        clone.querySelectorAll('.code-copy-container, .code-copy-btn, .toc-delete-btn, .image-resize-handle, .image-copy-btn, .line-numbers-gutter, .code-wrap-btn, .code-block-toolbar, .abbr-definitions-block, .frontmatter-block, .footnote-backref').forEach(el => el.remove());
         if (typeof clearRecoveredImageMarkers === 'function') {
             clearRecoveredImageMarkers(clone);
         }
@@ -248,6 +248,18 @@ img { max-width: 100%; }
 .toc-container ul { list-style: none; padding-left: 0; }
 .toc-container li { padding: 2px 0; font-size: 14px; }
 .toc-container a { color: #0366d6; text-decoration: none; }
+
+/* 拡張 Markdown 構文 */
+mark { background-color: #fff3a3; color: #1f2328; padding: 0.08em 0.25em; border-radius: 3px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+sup, sub { font-size: 75%; line-height: 0; position: relative; vertical-align: baseline; }
+sup { top: -0.45em; }
+sub { bottom: -0.25em; }
+.footnotes-section { margin-top: 24px; font-size: 0.9em; color: #57606a; }
+.footnotes-sep { border: none; border-top: 1px solid #d0d7de; margin: 0 0 12px 0; }
+dl { margin: 0 0 16px 0; }
+dt { font-weight: 700; margin-top: 8px; }
+dd { margin: 0 0 6px 0; padding-left: 1.25em; border-left: 2px solid #d0d7de; }
+abbr { text-decoration: underline dotted #6e7781; }
 
 /* Mermaid */
 .mermaid-container { margin: 16px 0; text-align: center; }

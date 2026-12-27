@@ -73,9 +73,9 @@ function detectSlashTriggerAtCaret() {
     if (!node || node.nodeType !== Node.TEXT_NODE) return null;
     if (!editor.contains(node)) return null;
 
-    // コードブロックや数式・Frontmatter 内では発動しない
+    // コードブロックや数式・Frontmatter・略語定義内では発動しない
     const parentEl = node.parentElement;
-    if (parentEl && parentEl.closest('pre, code, .math-inline, .math-display, .frontmatter-block, [contenteditable="false"]')) {
+    if (parentEl && parentEl.closest('pre, code, .math-inline, .math-display, .frontmatter-block, .abbr-definitions-block, [contenteditable="false"]')) {
         return null;
     }
 

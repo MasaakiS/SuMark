@@ -11,7 +11,9 @@
     .code-block-toolbar,
     .toc-delete-btn,
     .image-resize-handle,
-    .image-copy-btn {
+    .image-copy-btn,
+    .abbr-definitions-block,
+    .frontmatter-block {
         display: none !important;
     }
 

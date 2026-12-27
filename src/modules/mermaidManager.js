@@ -54,6 +54,12 @@ function showMermaidInsertDialog() {
     let savedRange = null;
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0) {
+        if (typeof isInsideTableCell === 'function' && isInsideTableCell(sel.anchorNode)) {
+            if (typeof showWarn === 'function') {
+                showWarn('表のセル内ではMermaid図を作成できません。');
+            }
+            return;
+        }
         savedRange = sel.getRangeAt(0).cloneRange();
     }
 
@@ -109,6 +115,14 @@ function showMermaidInsertDialog() {
 }
 
 function insertMermaidBlock(source, mode = 'code-and-diagram', savedRange = null) {
+    const checkNode = (savedRange && savedRange.startContainer)
+        || (window.getSelection() && window.getSelection().rangeCount > 0 ? window.getSelection().anchorNode : null);
+    if (checkNode && typeof isInsideTableCell === 'function' && isInsideTableCell(checkNode)) {
+        if (typeof showWarn === 'function') {
+            showWarn('表のセル内ではMermaid図を作成できません。');
+        }
+        return;
+    }
     // コンテナを直接作成してエディタに挿入する
     // （setMarkdown経由だとrenderMermaidBlocksとのレースコンディションが発生するため）
     let container;

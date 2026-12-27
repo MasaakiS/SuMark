@@ -38,6 +38,83 @@ test.describe('Markdown 自動変換テスト', () => {
             const hasH6 = await app.helpers.editorContainsTag('h6');
             expect(hasH6).toBe(true);
         });
+
+        test('最下行の見出しで改行すると新しい段落のカーソル位置までスクロール追従する', async ({ app }) => {
+            // エディタのスクロール領域を超える長文の末尾に見出しを配置
+            const lines = Array.from({ length: 45 }, (_, i) => `ダミー行 ${i + 1}`);
+            lines.push('# 最下行の見出し');
+            await app.page.evaluate((md) => {
+                setMarkdown(md);
+                const h1 = document.querySelector('#editor h1');
+                const container = document.getElementById('editor').parentElement;
+                // 見出しが画面最下端ギリギリに見える位置へスクロール
+                const h1Rect = h1.getBoundingClientRect();
+                const cRect = container.getBoundingClientRect();
+                container.scrollTop += (h1Rect.bottom - cRect.bottom);
+                // 見出し末尾へカーソルを置く（スクロールを動かさず直接設定）
+                const sel = window.getSelection();
+                const range = document.createRange();
+                range.selectNodeContents(h1);
+                range.collapse(false);
+                sel.removeAllRanges();
+                sel.addRange(range);
+                document.getElementById('editor').focus();
+            }, lines.join('\n\n'));
+
+            await app.page.keyboard.press('Enter');
+            await app.page.waitForTimeout(100);
+
+            const visibility = await app.page.evaluate(() => {
+                const container = document.getElementById('editor').parentElement;
+                const cRect = container.getBoundingClientRect();
+                const h1 = document.querySelector('#editor h1');
+                const newP = h1 ? h1.nextElementSibling : null;
+                const pRect = newP ? newP.getBoundingClientRect() : null;
+                return {
+                    hasNewP: !!(newP && newP.tagName === 'P'),
+                    containerBottom: cRect.bottom,
+                    pBottom: pRect ? pRect.bottom : null,
+                };
+            });
+
+            expect(visibility.hasNewP).toBe(true);
+            expect(visibility.pBottom).not.toBeNull();
+            expect(visibility.pBottom).toBeLessThanOrEqual(visibility.containerBottom);
+        });
+
+        test('最下行のコードブロック内で Enter 改行を続けるとスクロールが追従する', async ({ app }) => {
+            const lines = Array.from({ length: 45 }, (_, i) => `ダミー行 ${i + 1}`);
+            lines.push('```js\nconst a = 1;\n```');
+            await app.page.evaluate((md) => {
+                setMarkdown(md);
+                const pre = document.querySelector('#editor pre');
+                const code = pre.querySelector('code');
+                const container = document.getElementById('editor').parentElement;
+                const preRect = pre.getBoundingClientRect();
+                const cRect = container.getBoundingClientRect();
+                container.scrollTop += (preRect.bottom - cRect.bottom);
+                setCaretCharacterOffset(code, code.textContent.length);
+                document.getElementById('editor').focus();
+            }, lines.join('\n\n'));
+
+            const beforeScrollTop = await app.page.evaluate(() => document.getElementById('editor').parentElement.scrollTop);
+            await app.page.keyboard.press('Enter');
+            await app.page.keyboard.press('Enter');
+            await app.page.waitForTimeout(100);
+
+            const afterState = await app.page.evaluate(() => {
+                const container = document.getElementById('editor').parentElement;
+                const pre = document.querySelector('#editor pre');
+                return {
+                    scrollTop: container.scrollTop,
+                    preBottom: pre.getBoundingClientRect().bottom,
+                    containerBottom: container.getBoundingClientRect().bottom,
+                };
+            });
+
+            expect(afterState.scrollTop).toBeGreaterThan(beforeScrollTop);
+            expect(afterState.preBottom).toBeLessThanOrEqual(afterState.containerBottom);
+        });
     });
 
     test.describe('リスト変換', () => {

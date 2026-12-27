@@ -195,6 +195,7 @@ function isInsideProtectedBlock(node, root) {
             }
             if (current.classList && (
                 current.classList.contains('frontmatter-block') ||
+                current.classList.contains('abbr-definitions-block') ||
                 current.classList.contains('mermaid-container') ||
                 current.classList.contains('math-display') ||
                 current.classList.contains('math-inline')

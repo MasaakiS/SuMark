@@ -128,6 +128,9 @@ function insertToggle() {
             r.selectNodeContents(summary);
             sel.removeAllRanges();
             sel.addRange(r);
+            if (typeof scrollElementIntoEditorView === 'function') {
+                scrollElementIntoEditorView(details);
+            }
             onEditorInput();
             return;
         }
@@ -167,6 +170,9 @@ function insertToggle() {
     r.selectNodeContents(summary);
     sel.removeAllRanges();
     sel.addRange(r);
+    if (typeof scrollElementIntoEditorView === 'function') {
+        scrollElementIntoEditorView(details);
+    }
     onEditorInput();
     saveEditorState(); // Save state after inserting toggle
 }
@@ -237,8 +243,8 @@ function ensureToggleContentEditable(contentDiv) {
  */
 function setupToggleBlocks() {
     editor.querySelectorAll('details').forEach(details => {
-        // YAML Frontmatter ブロックはトグル対象外
-        if (details.classList.contains('frontmatter-block')) return;
+        // YAML Frontmatter / 略語定義ブロックはトグル対象外
+        if (details.classList.contains('frontmatter-block') || details.classList.contains('abbr-definitions-block')) return;
         // エディタで編集可能な状態に details をオープン
         details.setAttribute('open', '');
         // summary が編集可能であることを確認

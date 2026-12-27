@@ -171,6 +171,7 @@ function configureTurndown() {
     });
 
     // テーブルセル内の <br> はHTMLとして保持（Markdown表は改行をネイティブサポートしない）
+    // ただし、セル末尾にある単独のプレースホルダ <br>（後ろに実質的な内容がなく、見た目上改行にならないもの）は除外する
     turndownService.addRule('tableCellBr', {
         filter: function(node) {
             if (node.nodeName !== 'BR') return false;
@@ -187,8 +188,25 @@ function configureTurndown() {
             }
             return false;
         },
-        replacement: function() {
-            return '<br>';
+        replacement: function(content, node) {
+            // セル内の現在位置より後ろに実質的なテキスト・要素があるか確認
+            // 末尾の単独 <br> は HTML 上で空行として描画されず、contenteditable が自動挿入することがあるため除去
+            let cur = node;
+            while (cur && cur.nodeName !== 'TD' && cur.nodeName !== 'TH') {
+                let sib = cur.nextSibling;
+                while (sib) {
+                    if (sib.nodeType === 3) {
+                        if (sib.textContent.replace(/[\s\u200B\u00A0]/g, '') !== '') {
+                            return '<br>';
+                        }
+                    } else if (sib.nodeType === 1) {
+                        return '<br>';
+                    }
+                    sib = sib.nextSibling;
+                }
+                cur = cur.parentNode;
+            }
+            return '';
         }
     });
 
@@ -382,7 +400,10 @@ function configureTurndown() {
     // トグル（details/summary）ブロック: HTMLとして保持
     turndownService.addRule('detailsBlock', {
         filter: function(node) {
-            return node.nodeName === 'DETAILS' && !(node.classList && node.classList.contains('frontmatter-block'));
+            return node.nodeName === 'DETAILS' && !(node.classList && (
+                node.classList.contains('frontmatter-block') ||
+                node.classList.contains('abbr-definitions-block')
+            ));
         },
         replacement: function(content, node) {
             const summary = node.querySelector(':scope > summary');
@@ -445,6 +466,11 @@ function configureTurndown() {
             return md + '\n';
         }
     });
+
+    // 拡張 Markdown 構文（ハイライト・上付き・下付き・脚注・定義リスト・略語）の Turndown ルールを登録
+    if (typeof configureExtendedSyntaxTurndownRules === 'function') {
+        configureExtendedSyntaxTurndownRules(turndownService);
+    }
 
     console.log('Turndown configured');
 }
@@ -520,6 +546,32 @@ function getMarkdown() {
     }
     clonedFmBlocks.forEach(el => el.remove());
 
+    // 脚注セクションと略語定義ブロックも末尾へ安全にシリアライズするため分離する
+    let footnotesSuffix = '';
+    const clonedFootnoteSections = clone.querySelectorAll('.footnotes-section');
+    if (clonedFootnoteSections.length > 0 && typeof serializeFootnotesToMarkdown === 'function') {
+        const parts = [];
+        clonedFootnoteSections.forEach(sec => {
+            const serialized = serializeFootnotesToMarkdown(sec, turndownService);
+            if (serialized) parts.push(serialized);
+        });
+        footnotesSuffix = parts.join('\n');
+    }
+    clonedFootnoteSections.forEach(el => el.remove());
+
+    let abbrSuffix = '';
+    const originalAbbrBlocks = editorEl.querySelectorAll('details.abbr-definitions-block');
+    const clonedAbbrBlocks = clone.querySelectorAll('details.abbr-definitions-block');
+    if (originalAbbrBlocks.length > 0 && typeof serializeAbbrDefinitionsToMarkdown === 'function') {
+        const parts = [];
+        originalAbbrBlocks.forEach(block => {
+            const serialized = serializeAbbrDefinitionsToMarkdown(block);
+            if (serialized) parts.push(serialized);
+        });
+        abbrSuffix = parts.join('\n');
+    }
+    clonedAbbrBlocks.forEach(el => el.remove());
+
     // チェックボックスの checked プロパティを checked 属性へ同期
     // innerHTML シリアライズ時は属性のみ保持され、プロパティは保持されない
     const originalCheckboxes = editorEl.querySelectorAll('input[type="checkbox"]');
@@ -549,6 +601,14 @@ function getMarkdown() {
 
     let md = turndownService.turndown(clone.innerHTML);
     md = transformOutsideCodeBlocks(md, normalizeTableAlignmentDelimiters);
+
+    if (footnotesSuffix) {
+        md = md ? md.replace(/\n+$/, '') + '\n\n' + footnotesSuffix : footnotesSuffix;
+    }
+
+    if (abbrSuffix) {
+        md = md ? md.replace(/\n+$/, '') + '\n\n' + abbrSuffix : abbrSuffix;
+    }
 
     if (frontmatterPrefix) {
         md = md ? frontmatterPrefix + md : frontmatterPrefix.replace(/\n\n$/, '\n');
@@ -910,7 +970,8 @@ function preprocessMarkdownForMarked(md) {
 }
 
 function setMarkdown(md, options = {}) {
-    console.log('[setMarkdown] called, md.length:', md.length);
+    const originalMd = typeof md === 'string' ? md : '';
+    console.log('[setMarkdown] called, md.length:', originalMd.length);
     const editorEl = editor || document.getElementById('editor');
     if (!editorEl) {
         console.error('[setMarkdown] editor element not found');
@@ -939,15 +1000,46 @@ function setMarkdown(md, options = {}) {
             md = fmResult.body;
         }
 
+        // 脚注定義（[^id]: ...）と略語定義（*[ABBR]: Title）をコードブロック保護下で抽出
+        let extractedFootnotes = null;
+        if (typeof extractFootnotes === 'function') {
+            extractedFootnotes = extractFootnotes(md);
+            md = extractedFootnotes.body;
+        }
+        let extractedAbbreviations = [];
+        if (typeof extractAbbreviations === 'function') {
+            const abbrResult = extractAbbreviations(md);
+            extractedAbbreviations = abbrResult.abbreviations;
+            md = abbrResult.body;
+        }
+
         // コードブロックを保護した共通前処理を実行（タスク正規化・インデント'-'・Notion表・TOC正規化）
         const preprocessed = preprocessMarkdownForMarked(md);
 
-        // 数式拡張が未登録なら登録を保証
+        // 数式拡張 → 拡張構文（ハイライト・上付き・下付き・脚注参照・定義リスト）の順で登録を保証
         if (typeof configureMarkedMathExtension === 'function') {
             configureMarkedMathExtension();
         }
+        if (typeof configureMarkedExtendedSyntax === 'function') {
+            configureMarkedExtendedSyntax();
+        }
 
-        const dirtyHtml = marked.parse(preprocessed);
+        if (extractedFootnotes && typeof setActiveFootnoteContext === 'function') {
+            setActiveFootnoteContext(extractedFootnotes.definitions);
+        }
+
+        let dirtyHtml = '';
+        let footnoteRefOrder = [];
+        try {
+            dirtyHtml = marked.parse(preprocessed);
+            if (typeof getActiveFootnoteOrder === 'function') {
+                footnoteRefOrder = getActiveFootnoteOrder();
+            }
+        } finally {
+            if (typeof clearActiveFootnoteContext === 'function') {
+                clearActiveFootnoteContext();
+            }
+        }
 
         // カスタムUI要素を維持しつつ、XSS対策としてHTMLをサニタイズ
         const cleanHtml = typeof DOMPurify !== 'undefined' ? DOMPurify.sanitize(dirtyHtml, {
@@ -955,9 +1047,9 @@ function setMarkdown(md, options = {}) {
             'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
             'ul', 'ol', 'li', 'dl', 'dt', 'dd',
             'blockquote', 'pre', 'code', 'hr',
-            'br', 'strong', 'em', 'del', 's', 'a', 'img',
+            'br', 'strong', 'em', 'del', 's', 'mark', 'sup', 'sub', 'abbr', 'a', 'img',
             'table', 'thead', 'tbody', 'tr', 'th', 'td',
-            'details', 'summary',  // toggle & frontmatter support
+            'details', 'summary',  // toggle, frontmatter & abbr definitions support
             'div', 'span', 'input', 'select', 'option', 'button', 'textarea',  // custom elements containers
         ],
         ALLOWED_ATTR: [
@@ -1048,6 +1140,28 @@ function setMarkdown(md, options = {}) {
         if (typeof setupFrontmatterBlocks === 'function') {
             setupFrontmatterBlocks(editorEl);
         }
+
+        // 脚注セクションを末尾へ追加し、クリックジャンプ・ツールチップをセットアップ
+        if (extractedFootnotes && extractedFootnotes.definitions.size > 0 && typeof appendFootnotesSection === 'function') {
+            appendFootnotesSection(editorEl, extractedFootnotes.definitions, footnoteRefOrder, extractedFootnotes.defOrder);
+        }
+        if (typeof setupFootnoteInteractions === 'function') {
+            setupFootnoteInteractions(editorEl);
+        }
+
+        // 略語（<abbr>）を本文へ適用し、編集・保存用の略語定義ブロックを末尾へ追加
+        if (extractedAbbreviations.length > 0) {
+            if (typeof applyAbbreviationsToDom === 'function') {
+                applyAbbreviationsToDom(editorEl, extractedAbbreviations);
+            }
+            if (typeof createAbbrDefinitionsElement === 'function') {
+                const abbrBlock = createAbbrDefinitionsElement(extractedAbbreviations, false);
+                editorEl.appendChild(abbrBlock);
+            }
+        }
+        if (typeof setupAbbrDefinitionsBlocks === 'function') {
+            setupAbbrDefinitionsBlocks(editorEl);
+        }
         
         // altテキスト表示用の画像エラーハンドリングをセットアップ
         // ハンドラは img.complete を見るため同期呼び出しで即時失敗検知できる
@@ -1065,7 +1179,7 @@ function setMarkdown(md, options = {}) {
 
         // ソースモード表示中にファイルを開く・再読み込みした場合もソースエディタへ同期
         if (typeof syncSourceEditorFromMarkdown === 'function') {
-            syncSourceEditorFromMarkdown(md);
+            syncSourceEditorFromMarkdown(originalMd);
         }
     } finally {
         endProgrammaticEditorUpdate();

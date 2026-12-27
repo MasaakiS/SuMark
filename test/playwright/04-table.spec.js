@@ -1091,5 +1091,58 @@ test.describe('テーブル操作テスト', () => {
             const cellHtml = await lastRowCells.nth(0).evaluate(el => /** @type {HTMLElement} */ (el).innerHTML);
             expect(cellHtml).toContain('&nbsp;');
         });
+
+        test('テーブルセル内では目次・Mermaid・見出し・コールアウト等のブロック要素を挿入できない', async ({ app }) => {
+            await app.page.evaluate(() => {
+                setMarkdown('# 見出しA\n\n| 列1 | 列2 |\n| --- | --- |\n| データ1 | データ2 |');
+                const td = document.querySelector('#editor table tbody td');
+                const range = document.createRange();
+                range.selectNodeContents(td);
+                range.collapse(false);
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+                document.getElementById('editor').focus();
+            });
+
+            // 目次・Mermaid・見出し・コールアウト・トグル・リスト・コードブロック・水平線を試行
+            await app.helpers.clickToolbarButton('tocBtn');
+            await app.helpers.clickToolbarButton('mermaidBtn');
+            await app.helpers.clickToolbarButton('h1Btn');
+            await app.helpers.clickToolbarButton('calloutBtn');
+            await app.helpers.clickToolbarButton('toggleBtn');
+            await app.helpers.clickToolbarButton('ulBtn');
+            await app.helpers.clickToolbarButton('codeBlockBtn');
+            await app.helpers.clickToolbarButton('hrBtn');
+            await app.page.waitForTimeout(150);
+
+            const insideTable = await app.page.evaluate(() => {
+                const table = document.querySelector('#editor table');
+                return {
+                    toc: table.querySelectorAll('.toc-container').length,
+                    mermaid: table.querySelectorAll('.mermaid-container').length,
+                    headings: table.querySelectorAll('h1, h2, h3, h4, h5, h6').length,
+                    callouts: table.querySelectorAll('.callout').length,
+                    details: table.querySelectorAll('details').length,
+                    lists: table.querySelectorAll('ul, ol').length,
+                    pre: table.querySelectorAll('pre').length,
+                    hr: table.querySelectorAll('hr').length,
+                    modalOpen: document.querySelectorAll('.modal-overlay').length > 1 ||
+                        getComputedStyle(document.getElementById('modalOverlay')).display !== 'none',
+                };
+            });
+
+            expect(insideTable).toEqual({
+                toc: 0,
+                mermaid: 0,
+                headings: 0,
+                callouts: 0,
+                details: 0,
+                lists: 0,
+                pre: 0,
+                hr: 0,
+                modalOpen: false,
+            });
+        });
     });
 });

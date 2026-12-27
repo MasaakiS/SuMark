@@ -140,24 +140,9 @@ function handleBlockAutoConversion() {
         return;
     }
     
-    // セル内だけ変換を制限する理由:
-    // リスト等のブロック要素を許可すると「表の中に表/リスト」が発生し、
-    // 保存→再読み込み時にDOM構造が壊れやすいため。
+    // テーブルセル内ではすべてのブロック自動変換（見出し・リスト・引用・水平線・コード等）を禁止する。
+    // GFMテーブルのセル内にブロック要素を入れると保存→再読み込み時に表構造が崩れるため。
     if (isInsideTableCell(range.startContainer)) {
-        console.log('[DEBUG] handleBlockAutoConversion: inside table cell, skipping list conversions');
-        // セル内ではリスト変換を除外し、見出し/引用/水平線のみ許可
-        const text = normalizeMarkdownPrefix(block.textContent);
-
-        // テーブルセル内では見出し変換のみ許可
-        const headingMatch = text.match(/^(#{1,6}) (.+)$/);
-        if (headingMatch) {
-            const level = headingMatch[1].length;
-            const content = headingMatch[2];
-            const heading = document.createElement('h' + level);
-            heading.textContent = content;
-            block.parentNode.replaceChild(heading, block);
-            setCursorToEnd(heading);
-        }
         return;
     }
 
@@ -224,6 +209,7 @@ function handleBlockAutoConversion() {
         ul.appendChild(li);
         block.parentNode.replaceChild(ul, block);
         { const r = document.createRange(); r.setStart(textNode, textNode.length); r.collapse(true); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); }
+        if (typeof scrollElementIntoEditorView === 'function') scrollElementIntoEditorView(li);
         return;
     }
     // タスクリスト接頭辞のみ（短縮記法）: "[] " / "[x] "
@@ -243,6 +229,7 @@ function handleBlockAutoConversion() {
         ul.appendChild(li);
         block.parentNode.replaceChild(ul, block);
         { const r = document.createRange(); r.setStart(textNode, textNode.length); r.collapse(true); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); }
+        if (typeof scrollElementIntoEditorView === 'function') scrollElementIntoEditorView(li);
         return;
     }
 
@@ -382,6 +369,7 @@ function handleBlockAutoConversion() {
         r.selectNodeContents(summary);
         window.getSelection().removeAllRanges();
         window.getSelection().addRange(r);
+        if (typeof scrollElementIntoEditorView === 'function') scrollElementIntoEditorView(details);
         return;
     }
 
@@ -472,6 +460,46 @@ function handleInlineAutoConversion() {
     if (strikeMatch) {
         applyInlineAutoConvert(textNode, strikeMatch, 'del', pos);
         return;
+    }
+
+    // 未閉じの $ / $$（数式入力中）にいる場合は拡張インライン自動変換を発火させない
+    const isInsideOpenMathInput = (prefix) => {
+        const cleaned = prefix.replace(/\\\$/g, '');
+        const doubleCount = (cleaned.match(/\$\$/g) || []).length;
+        if (doubleCount % 2 === 1) return true;
+        const withoutDouble = cleaned.replace(/\$\$/g, '');
+        const singleCount = (withoutDouble.match(/\$/g) || []).length;
+        return singleCount % 2 === 1;
+    };
+
+    // ハイライト: ==text==
+    const highlightMatch = before.match(/(?<!=)==(?!=)([^=\n]+?)==$/);
+    if (highlightMatch && highlightMatch[1].trim()) {
+        const prefixBefore = before.slice(0, before.length - highlightMatch[0].length);
+        if (!isInsideOpenMathInput(prefixBefore)) {
+            applyInlineAutoConvert(textNode, highlightMatch, 'mark', pos);
+            return;
+        }
+    }
+
+    // 上付き文字: ^text^（脚注参照 [^... や数式入力中 $$...^1 x^2...$$ は除外）
+    const supMatch = before.match(/(?<!\[)\^([^\s^\n](?:[^^\n]*?[^\s^\n])?)\^$/);
+    if (supMatch) {
+        const prefixBefore = before.slice(0, before.length - supMatch[0].length);
+        if (!isInsideOpenMathInput(prefixBefore)) {
+            applyInlineAutoConvert(textNode, supMatch, 'sup', pos);
+            return;
+        }
+    }
+
+    // 下付き文字: ~text~（打ち消し線 ~~text~~ や数式入力中は除外）
+    const subMatch = before.match(/(?<!~)~(?!~)([^\s~\n](?:[^~\n]*?[^\s~\n])?)~$/);
+    if (subMatch && !before.endsWith('~~')) {
+        const prefixBefore = before.slice(0, before.length - subMatch[0].length);
+        if (!isInsideOpenMathInput(prefixBefore)) {
+            applyInlineAutoConvert(textNode, subMatch, 'sub', pos);
+            return;
+        }
     }
 
     // インラインコード: `text`

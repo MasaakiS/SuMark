@@ -332,7 +332,14 @@ function getRectBounds() {
 }
 
 function isRectTableSelectionActive() {
-    return !!(rectSelection.active && rectSelection.table && rectSelection.cells.length > 0);
+    if (!rectSelection.active || !rectSelection.table || rectSelection.cells.length === 0) {
+        return false;
+    }
+    if (!rectSelection.table.isConnected) {
+        clearRectSelection();
+        return false;
+    }
+    return true;
 }
 
 function isMultiCellRectSelectionActive() {
@@ -428,6 +435,9 @@ function moveTableSelection(key, selectMode) {
     } else {
         window.getSelection().removeAllRanges();
     }
+    if (typeof scrollElementIntoEditorView === 'function') {
+        scrollElementIntoEditorView(target);
+    }
     return true;
 }
 
@@ -477,7 +487,13 @@ function getRectSelectionMatrix() {
 
 function matrixToTsv(matrix) {
     if (!matrix || matrix.length === 0) return '';
-    return matrix.map(line => line.join('\t')).join('\n');
+    return matrix.map(line => line.map(cell => {
+        const val = String(cell ?? '');
+        if (/[\t\n\r"]/.test(val)) {
+            return '"' + val.replace(/"/g, '""') + '"';
+        }
+        return val;
+    }).join('\t')).join('\n');
 }
 
 function matrixToHtmlTable(matrix) {
@@ -503,25 +519,90 @@ function matrixToHtmlTable(matrix) {
     return html;
 }
 
+/**
+ * 現在のテーブル矩形選択範囲を装飾保持したまま <table> DOM 要素として複製して返す（リッチコピー用）
+ */
+function cloneRectSelectionAsTableElement() {
+    if (!isMultiCellRectSelectionActive()) return null;
+    const bounds = getRectBounds();
+    if (!bounds || !rectSelection.table) return null;
+
+    const rows = getTableRows(rectSelection.table);
+    const outTable = document.createElement('table');
+    let thead = null;
+    let tbody = null;
+
+    for (let r = bounds.minRow; r <= bounds.maxRow; r++) {
+        const srcRow = rows[r];
+        if (!srcRow) continue;
+        const isHeaderRow = srcRow.parentElement && srcRow.parentElement.tagName === 'THEAD';
+        const tr = document.createElement('tr');
+        for (let c = bounds.minCol; c <= bounds.maxCol; c++) {
+            const srcCell = srcRow.children[c];
+            if (!srcCell) continue;
+            const clonedCell = srcCell.cloneNode(true);
+            clonedCell.classList.remove('rect-selected', 'rect-anchor', 'col-selected', 'col-anchor');
+            tr.appendChild(clonedCell);
+        }
+        if (isHeaderRow) {
+            if (!thead) {
+                thead = document.createElement('thead');
+                outTable.appendChild(thead);
+            }
+            thead.appendChild(tr);
+        } else {
+            if (!tbody) {
+                tbody = document.createElement('tbody');
+                outTable.appendChild(tbody);
+            }
+            tbody.appendChild(tr);
+        }
+    }
+    return outTable;
+}
+
 function getRectSelectionClipboardData() {
     const matrix = getRectSelectionMatrix();
     if (!matrix || matrix.length === 0) return null;
+
+    let html = matrixToHtmlTable(matrix);
+    const clonedTable = cloneRectSelectionAsTableElement();
+    if (clonedTable && typeof buildRichHtmlFromElement === 'function') {
+        html = buildRichHtmlFromElement(clonedTable);
+    }
+
     return {
         matrix,
         tsv: matrixToTsv(matrix),
-        html: matrixToHtmlTable(matrix),
+        html,
     };
 }
 
 function copyRectSelectionWithClipboardApi() {
     const data = getRectSelectionClipboardData();
-    if (!data || !navigator.clipboard || !navigator.clipboard.writeText) return;
+    if (!data || !navigator.clipboard) return;
 
     // Windows WebView2では、ネイティブ選択Rangeを持たない矩形選択でcopyイベントが
-    // editorへ届かないことがあるため、ユーザーのCtrl/Cmd+C操作中に直接書き込む。
-    navigator.clipboard.writeText(data.tsv).catch(() => {
-        // Clipboard APIが拒否された場合は、documentのcopyイベント経路へ委譲する。
-    });
+    // editorへ届かないことがあるため、ユーザーのCtrl/Cmd+C操作中にHTML+TSVの両方を直接書き込む。
+    if (typeof navigator.clipboard.write === 'function' && typeof ClipboardItem !== 'undefined') {
+        const htmlBlob = new Blob([data.html], { type: 'text/html' });
+        const textBlob = new Blob([data.tsv], { type: 'text/plain' });
+        navigator.clipboard.write([
+            new ClipboardItem({
+                'text/html': htmlBlob,
+                'text/plain': textBlob,
+            }),
+        ]).catch(() => {
+            if (typeof navigator.clipboard.writeText === 'function') {
+                navigator.clipboard.writeText(data.tsv).catch(() => {});
+            }
+        });
+        return;
+    }
+
+    if (typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(data.tsv).catch(() => {});
+    }
 }
 
 function handleRectSelectionCopyCut(e) {
@@ -557,6 +638,9 @@ function handleRectSelectionCopyCut(e) {
 function parseTsvToMatrix(text) {
     const normalized = normalizeClipboardText(text);
     if (!normalized) return [];
+    if (typeof parseTsvMatrix === 'function') {
+        return parseTsvMatrix(normalized);
+    }
     const lines = normalized.split('\n');
     if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
     return lines.map(line => line.split('\t'));
