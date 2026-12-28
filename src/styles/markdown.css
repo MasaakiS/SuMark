@@ -567,7 +567,7 @@
 /* 列選択ハイライト */
 .markdown-body table td.col-anchor,
 .markdown-body table th.col-anchor {
-    background-color: #bfdbfe !important;
+    background-color: #eff6ff !important;
     outline: 2px solid #3b82f6;
     outline-offset: -2px;
 }
@@ -575,6 +575,15 @@
 .markdown-body table td.col-selected,
 .markdown-body table th.col-selected {
     background-color: #dbeafe !important;
+}
+
+/* テーブルセル内のテキスト選択を背景色と明確に区別できるよう高コントラスト化 */
+.markdown-body table td::selection,
+.markdown-body table th::selection,
+.markdown-body table td *::selection,
+.markdown-body table th *::selection {
+    background-color: #2563eb;
+    color: #ffffff;
 }
 
 /* 矩形選択ハイライト（コピー/ペースト専用） */

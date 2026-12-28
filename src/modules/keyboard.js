@@ -56,7 +56,7 @@ function handleKeyDown(e) {
     }
     const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
     const mod = isMac ? e.metaKey : e.ctrlKey;
-    if (mod && e.key.toLowerCase() === 'a') {
+    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
         const selection = window.getSelection();
         const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
         const cell = getTableCellFromEvent(e, range);
@@ -66,6 +66,21 @@ function handleKeyDown(e) {
             cellRange.selectNodeContents(cell);
             selection.removeAllRanges();
             selection.addRange(cellRange);
+            return;
+        }
+
+        // コードブロック内ではエディタ全体ではなくコード本文のみを全選択する
+        const anchorEl = range
+            ? (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement)
+            : null;
+        const preEl = anchorEl && anchorEl.closest ? anchorEl.closest('pre') : null;
+        if (preEl && !preEl.closest('.mermaid-container')) {
+            const codeEl = preEl.querySelector('code') || preEl;
+            e.preventDefault();
+            const codeRange = document.createRange();
+            codeRange.selectNodeContents(codeEl);
+            selection.removeAllRanges();
+            selection.addRange(codeRange);
             return;
         }
     }
@@ -164,9 +179,10 @@ function handleKeyDown(e) {
     }
 
     // コードブロック内からの脱出:
-    // - Cmd/Ctrl+Enter: いつでもコードブロック直後の段落へ抜ける
+    // - Shift+Enter（Notion互換）または Cmd/Ctrl+Enter: いつでもコードブロック直後の段落へ抜ける
     // - ArrowDown（修飾キーなし）: 最終行にいる場合はコードブロック直後の段落へ抜ける
-    if (!isComposing && (e.key === 'ArrowDown' || (mod && e.key === 'Enter'))) {
+    const isCodeExitShortcut = e.key === 'Enter' && ((e.shiftKey && !mod && !e.altKey) || (mod && !e.altKey));
+    if (!isComposing && (e.key === 'ArrowDown' || isCodeExitShortcut)) {
         const selCode = window.getSelection();
         if (selCode && selCode.rangeCount) {
             const codeRange = selCode.getRangeAt(0);
@@ -176,14 +192,14 @@ function handleKeyDown(e) {
             const preEl = anchorEl && anchorEl.closest ? anchorEl.closest('pre') : null;
             if (preEl && !preEl.closest('.mermaid-container')) {
                 const codeEl = preEl.querySelector('code') || preEl;
-                let shouldExitCodeBlock = mod && e.key === 'Enter';
+                let shouldExitCodeBlock = isCodeExitShortcut;
 
                 if (!shouldExitCodeBlock && e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
                     const text = codeEl.textContent || '';
                     const offset = getCaretCharacterOffsetWithin(codeEl);
                     const rest = text.slice(offset);
-                    // カーソル以降に改行がない（最終行）なら脱出
-                    if (!rest.includes('\n')) {
+                    // 末尾の終端改行1個は除外し、実質的な次行が無ければ最終行とみなして脱出する
+                    if (!rest.replace(/\n$/, '').includes('\n')) {
                         shouldExitCodeBlock = true;
                     }
                 }
@@ -191,11 +207,16 @@ function handleKeyDown(e) {
                 if (shouldExitCodeBlock) {
                     e.preventDefault();
                     let nextEl = preEl.nextElementSibling;
-                    if (!nextEl || nextEl.getAttribute('contenteditable') === 'false') {
+                    const needsNewParagraph = !nextEl ||
+                        nextEl.getAttribute('contenteditable') === 'false' ||
+                        ['PRE', 'TABLE', 'DETAILS', 'HR'].includes(nextEl.tagName);
+                    if (needsNewParagraph) {
                         const p = document.createElement('p');
                         p.innerHTML = '<br>';
                         preEl.parentNode.insertBefore(p, preEl.nextSibling);
                         nextEl = p;
+                        markModified();
+                        saveEditorState();
                     }
                     setCursorTo(nextEl);
                     return;
@@ -584,7 +605,14 @@ function getTableCellFromRange(range) {
     let cell = getNodeTableCell(start);
     if (cell) return cell;
 
-    // startContainer が tr/tbody/table 等の場合は offset 先の要素から推定
+    // startContainer が tr/tbody/table 等の「表の内部コンテナ」の場合のみ offset 先のセルを推定する。
+    // editor 直下（表の右端や表と表の境界）では、隣接する別テーブル内のセルを誤認しないように除外する。
+    const isTableInternalContainer = start.nodeType === Node.ELEMENT_NODE &&
+        (start.tagName === 'TABLE' || start.tagName === 'THEAD' || start.tagName === 'TBODY' || start.tagName === 'TFOOT' || start.tagName === 'TR');
+    if (!isTableInternalContainer) {
+        return null;
+    }
+
     const children = start.childNodes || [];
     if (children.length > 0) {
         let idx = range.startOffset;
@@ -724,6 +752,26 @@ function handleEnterKey(e) {
         e.preventDefault();
         insertLineBreakInTableCell(activeTableCell, range);
         return;
+    }
+
+    // 表の右端・表と表の境界（editor 直下のノード間、前後いずれかが TABLE 等のブロック）での Enter:
+    // 隣接テーブルのセル内へ飛び込まず、その境界位置へ新しい空段落を挿入してカーソルを移動する
+    if (range.collapsed && range.startContainer === editor) {
+        const refNode = editor.childNodes[range.startOffset] || null;
+        const prevNode = range.startOffset > 0 ? editor.childNodes[range.startOffset - 1] : null;
+        const isAdjacentToTable =
+            (prevNode && prevNode.nodeType === Node.ELEMENT_NODE && prevNode.tagName === 'TABLE') ||
+            (refNode && refNode.nodeType === Node.ELEMENT_NODE && refNode.tagName === 'TABLE');
+        if (isAdjacentToTable) {
+            e.preventDefault();
+            const p = document.createElement('p');
+            p.innerHTML = '<br>';
+            editor.insertBefore(p, refNode);
+            setCursorTo(p);
+            markModified();
+            saveEditorState();
+            return;
+        }
     }
 
     // ---- Details/Summary: handle BEFORE getParentBlock (summary is not a block tag) ----

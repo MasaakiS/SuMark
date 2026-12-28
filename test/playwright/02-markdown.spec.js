@@ -652,6 +652,58 @@ test.describe('Markdown 自動変換テスト', () => {
             expect(md).toContain('```js\nconst a = 1;\n```');
             expect(md).toContain('コードブロックの下に入力');
         });
+
+        test('連続するコードブロックの1つ目で Shift+Enter または最終行 ArrowDown を押すと間に段落が挿入される', async ({ app }) => {
+            // 1. Shift+Enter で間に段落挿入
+            await app.page.evaluate(() => {
+                setMarkdown('```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```');
+                const firstCode = document.querySelectorAll('#editor pre code')[0];
+                setCaretCharacterOffset(firstCode, 0);
+                editor.focus();
+            });
+            await app.page.keyboard.press('Shift+Enter');
+            await app.page.keyboard.type('間のテキスト1');
+            await app.page.waitForTimeout(100);
+
+            const md1 = await app.page.evaluate(() => getMarkdown());
+            expect(md1).toMatch(/const first = 1;\n```\s+間のテキスト1\s+```js\nconst second = 2;/);
+
+            // 2. 末尾に終端 \n を含む1行コードブロックで先頭にカーソルがある状態から ArrowDown でも間に段落挿入
+            await app.page.evaluate(() => {
+                setMarkdown('```js\nconst a = 1;\n```\n\n```js\nconst b = 2;\n```');
+                const firstCode = document.querySelectorAll('#editor pre code')[0];
+                // 末尾に終端改行がある場合を再現
+                if (!firstCode.textContent.endsWith('\n')) {
+                    firstCode.textContent += '\n';
+                }
+                setCaretCharacterOffset(firstCode, 0);
+                editor.focus();
+            });
+            await app.page.keyboard.press('ArrowDown');
+            await app.page.keyboard.type('間のテキスト2');
+            await app.page.waitForTimeout(100);
+
+            const md2 = await app.page.evaluate(() => getMarkdown());
+            expect(md2).toMatch(/const a = 1;\n```\s+間のテキスト2\s+```js\nconst b = 2;/);
+        });
+
+        test('コードブロック内で Cmd/Ctrl+A を押すとコード本文のみが全選択される', async ({ app }) => {
+            await app.page.evaluate(() => {
+                setMarkdown('前の段落\n\n```js\nconst x = 1;\nconst y = 2;\n```\n\n後ろの段落');
+                const code = document.querySelector('#editor pre code');
+                setCaretCharacterOffset(code, 3);
+                editor.focus();
+            });
+
+            const isMac = process.platform === 'darwin';
+            await app.page.keyboard.press(isMac ? 'Meta+a' : 'Control+a');
+            await app.page.waitForTimeout(100);
+
+            const selectedText = await app.page.evaluate(() => window.getSelection().toString().trim());
+            expect(selectedText).toBe('const x = 1;\nconst y = 2;');
+            expect(selectedText).not.toContain('前の段落');
+            expect(selectedText).not.toContain('後ろの段落');
+        });
     });
 
     test.describe('数式変換（KaTeX）', () => {

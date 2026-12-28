@@ -20,6 +20,25 @@
     background-color: #264f78;
 }
 
+[data-theme="dark"] .markdown-body table td.col-anchor,
+[data-theme="dark"] .markdown-body table th.col-anchor {
+    background-color: rgba(59, 130, 246, 0.16) !important;
+    outline-color: #60a5fa;
+}
+
+[data-theme="dark"] .markdown-body table td.col-selected,
+[data-theme="dark"] .markdown-body table th.col-selected {
+    background-color: rgba(59, 130, 246, 0.24) !important;
+}
+
+[data-theme="dark"] .markdown-body table td::selection,
+[data-theme="dark"] .markdown-body table th::selection,
+[data-theme="dark"] .markdown-body table td *::selection,
+[data-theme="dark"] .markdown-body table th *::selection {
+    background-color: #3b82f6;
+    color: #ffffff;
+}
+
 /* Toolbar */
 [data-theme="dark"] .toolbar {
     background-color: #252526;

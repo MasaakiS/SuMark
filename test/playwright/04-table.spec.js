@@ -1144,5 +1144,45 @@ test.describe('テーブル操作テスト', () => {
                 modalOpen: false,
             });
         });
+
+        test('隣接する2つの表の境界（1つ目の表の右端）でEnterすると、2つ目の表に入らず表と表の間に新しい空段落が挿入される', async ({ app }) => {
+            await app.page.evaluate(() => {
+                const ed = document.getElementById('editor');
+                ed.innerHTML = [
+                    '<table><thead><tr><th>列1</th><th>列2</th></tr></thead><tbody><tr><td>データ</td><td>データ</td></tr></tbody></table>',
+                    '<table><thead><tr><th>列1</th><th>列2</th></tr></thead><tbody><tr><td>データ</td><td>データ</td></tr></tbody></table>',
+                ].join('');
+                // 1つ目の表の直後（editor の offset = 1、2つ目の表の直前）にカーソルを置く
+                const range = document.createRange();
+                range.setStart(ed, 1);
+                range.collapse(true);
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+                ed.focus();
+            });
+
+            await app.page.keyboard.press('Enter');
+            await app.page.waitForTimeout(100);
+
+            const result = await app.page.evaluate(() => {
+                const ed = document.getElementById('editor');
+                const children = Array.from(ed.children).map(el => el.tagName);
+                const secondTableFirstThHtml = ed.querySelectorAll('table')[1]?.querySelector('th')?.innerHTML || '';
+                const sel = window.getSelection();
+                const anchorEl = sel && sel.rangeCount > 0
+                    ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)
+                    : null;
+                return {
+                    children,
+                    secondTableFirstThHtml,
+                    caretInNewParagraph: !!(anchorEl && anchorEl.closest('p') && anchorEl.closest('p') === ed.children[1]),
+                };
+            });
+
+            expect(result.children).toEqual(['TABLE', 'P', 'TABLE']);
+            expect(result.secondTableFirstThHtml).toBe('列1');
+            expect(result.caretInNewParagraph).toBe(true);
+        });
     });
 });
